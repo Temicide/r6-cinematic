@@ -1,0 +1,67 @@
+---
+name: r6-cinematic
+description: Create, retarget, repair or review Roblox R6 animation from a prompt, video, images, storyboard or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, action, interaction, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
+---
+
+# R6 Cinematic
+
+**Decide once, then work through delivery.** Read the animation folder's `STORY.md` on every start or resume. Reuse a confirmed story. If the user explicitly delegates the story, decide the beats, save them and proceed without another question. Otherwise agree a new story before posing. Ask one plain-language question covering only unresolved beats. Reconfirm a changed story once. Preserve the agreed action during a repair. Handle technical decisions and every revision yourself.
+
+Under `## Story`, name the start, the actor's own left or right, the action, the defining contact and the ending or return to play. Record only the actual reply with `python3 "$R" story "$D" --agree "$REPLY"` or use `--delegated "$REPLY"` after explicit delegation. Keep the reply private. Never manufacture agreement or record an inspection you have not performed.
+
+**Prove the action.** Check the approach, contact, first free frame and recovery against that story, from the side and through the final lens. Measure the actor’s facing, hand, support, object path and location against the set. Screen left can be the actor’s right. A camera cut cannot fix the wrong action. Preserve the user's correction when older references or a gaze target disagree.
+
+**After agreement, own the whole result.** Work through observation, posing, playback, correction and delivery. Make routine decisions yourself. Write the motion plan and run the tools. Keep drafts internal unless requested. Honour the user's scope, accepted choices and project instructions.
+
+**Study R6 first.** Honour the user's supplied brief, beats and timing. For motion, first watch an animator doing the action on R6. Use a related R6 action if needed. Let it guide silhouette, spacing, holds and how the blocks slide. Use live action second for weight, force and contact. Translate it to six parts. Record a specific frame, observation and pose choice. See [movement studies](references/movement.md).
+
+**Use the existing colour-coded rig.** Keep the six parts at native size. Use the original face colours to check roll and contact. Skip avatar creation, clothing, new meshes, textures and sets. Reuse requested game props and existing actors for the playback check.
+
+## 1. Choose how the animation will play
+
+Find the reference, actual rig, relevant game controller and any existing animation source. Use the destination project's adapters for its own rig and triggers. Leave unrelated game assumptions behind.
+
+- `clip` for a live character. Preserve input, masks, root physics and the game camera.
+- `scene` for a staged performance with a directed camera, props and a return to play.
+- `both` for a scene plus reusable in-place tracks. Use this when the destination is unspecified.
+
+For an unposed video or storyboard, read [reference blocking](references/blocking.md) and use the measured path first. Set `R` to this skill's `scripts/r6.py`. From a fresh study containing the agreed `STORY.md` run the following.
+
+```sh
+R="$HOME/.agents/skills/r6-cinematic/scripts/r6.py"
+D="work/gesture"
+python3 "$R" doctor
+python3 "$R" study "$D" --name Greeting --mode both --clip "$VIDEO" --block --build
+D="$D/blocked"
+```
+
+For a new folder, include `--story-text "$BEATS" --delegated "$REPLY"` with the user's actual delegation, or `--agree "$REPLY"` with their confirmation. For an existing unposed study run `block "$D" --build`. For a posed take or edited scene, work from that source. Never restart over manual work.
+
+**Keep going after the first solve.** Inspect the numbered observations and comparison overlays against the source frames. Repair actor swaps, missing contact frames or an ambiguous view with a few measured landmarks and rerun `block` from the original study into a fresh `--out`. When the observations are sound, correct the motion, weights and camera in the candidate. Read the measured errors and verify the played pictures before accepting a revision.
+
+Use `--stills` for ordered panels, `--use study` for a movement study with different timing. For a walk or run, start with `python3 "$R" gait run "$D" --speed 16` in a fresh folder. For other originals and repairs, borrow motion from a relevant [example](examples/) or plan. Omit legacy styling. See [reference and Blender operations](references/production.md) only as needed.
+
+## 2. Direct it like an animator
+
+1. Watch the whole reference at speed. Confirm cuts on adjacent frames, including any `angles-*.jpg` suggestions. Read the acting side, support, gaze and prop owner. For a directed [camera](references/camera.md), match the source angle, motion, holds and cut boundaries. Mark inferences.
+2. Refine or author `motion.json` using the [controls](references/motion.md). Name the intent of each shot. Block the hardest silhouette and contact, then the full sequence. Mark beats, cues and the first free drawing. Encode the defining [story checks](references/motion.md#check-the-story-in-3d), including pre-impact handoffs. For matching video, measure the same focal point at several frames in each shot. Set weight on the supporting foot before pushing off. Keep the six blocks rigid.
+3. Add breakdowns for direction, acceleration, drag and recovery. Look at torso spacing before adjusting the extremities. Follow [the posing guide](references/decisions.md) when a movement looks weak. Choose [ones, twos and threes](references/timing.md) by phrase. Keep the camera, music and game clock aligned.
+4. Run the quick build. Read `qa.json`, watch blocking and timing at speed and inspect the source, silhouette, side and gameplay views. Confirm suggested drift in `tracked-*.jpg` against the reference. Fix the earliest visible cause. Rebuild until the action reads, contacts hold, feet stay credible and cuts, events and loop seams survive. Inspect neck tilt relative to the chest, shoulder attachment and the camera speed plot. Resolve warnings visually.
+
+```sh
+python3 "$R" build "$D" --fast
+python3 "$R" build "$D" --render --width 960 --samples 8
+B="$D/build/Greeting"
+python3 "$R" verify "$B" --source "$D"
+python3 "$R" lab "$D/Preview.rbxlx" "$B"
+```
+
+## 3. Prove the delivery
+
+Watch the actual render when requested. Always watch the silent playblast. Check approach, contact, departure and recovery frame by frame. If permitted by the project, open the separate review place in Studio, Play and press T. Reuse an existing test place where required. For a target game, integrate through its existing entry point, then test the real input, interactions, interruption, replay and return to control. Follow [playback](references/playback.md). Keep original files intact. Obtain authorization for external publishing. Set `REVIEW` to a short, truthful note on what you saw and any remaining limitations.
+
+```sh
+python3 "$R" finish "$B" --source "$D" --notes "$REVIEW"
+```
+
+Use `finish --portable` for a package without the local .blend and preview place. Check asset rights before sharing a rig. Deliver the playable export, editable source and preview appropriate to the request. State what changed, what was verified and any gap. If one tool is unavailable, complete every independent pass and distinguish local evidence from actual game playback.

@@ -1,0 +1,80 @@
+# Block a performance from a reference
+
+Read the agreed story. Watch the complete action before accepting a solve. Write down the actor's **own** side, the supporting foot, the acting end, who owns each prop and the last frame before the action reverses. Use the reference clock. A command can produce a playable first pass. The animator still has to verify what it means in the game.
+
+## Choose the strongest evidence
+
+1. **Matching measured recording.** If the source performance is yours and comes with the corresponding six-block transform stream, pass `--recording path/to/filmed.json --source-role A --from-frame 268`. Frame 268 becomes delivery frame 1. The file needs `first`, `last`, `fps`, `wide`, `cuts`, `cam` and `roles`. Each camera sample is a position, nine row-major orientation values and twice the tangent of half the vertical field of view. Each block supplies `at` and `turn` arrays in stage space, Z up. This route reads numbers only. Check source and delivery alignment. It carries the actor and lens. Author the prop, contact, sound and event tracks separately.
+2. **One R6 performer.** Start with `--detector r6`. The local estimator reads a colour-coded rig most reliably. Use `--view front`, `back`, `left` or `right` when you know where the camera is. Right means looking at the actor's right side. For a crowd, specify `--box .25,.03,.83,.96` in left, top, right, bottom fractions. Keep the acting hand inside. Review the entire shot for identity swaps.
+3. **Human movement study.** Use `--detector human` for a single visible performer with Apple Vision on supported macOS and Swift. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. On other platforms use measured points.
+4. **Drawings, difficult views and mixed shots.** Mark the clearest extremes and breakdowns yourself. A still describes a pose. Give the action its missing approach, follow-through and recovery. For several stills provide a timing map. For an original performance use the story, an appropriate motion example and authored keys.
+
+Auto detection chooses one estimator within each shot. A human or a stylised figure can confuse an R6 detector. Examine the numbered pages before using a result. Use all frames for contact, cuts, fast motion and short holds. `--every 3` is for a first look at long footage.
+
+## Decisions the animator owns
+
+- **Support**. Use `--support stand` for two fixed soles. Use `--support free` for a step, roll or jump and supply the relevant prints and air intervals. Auto checks still feet per shot and attempts to identify a full side-view somersault. Its inferred rise is an initial estimate in studs. Override it when the reference or game gives the height. Verify the launch, airborne centre and first impact at the real frame rate.
+- **Travel**. Use `--tripod` for a locked lens, or `--travel` for lateral root motion under a locked lens. Follow the floor or a fixed line to tell the difference between an actor moving and a camera moving. Forward depth, a tracking camera and a zoom can look alike. Measure stage distances and move the root explicitly when depth matters.
+- **Sides**. Green means actor right on the observation pages. Orange means actor left. A frontal right hand normally begins on the left of the picture. Keep an arm's anatomical name as it passes across the chest. Check the frame before, at and after the crossing.
+- **Multiple actors**. Isolate one role at a time into separate fresh candidates using the same clock. Reconcile both in one world and use one camera. Key their shared contact and separate them on release. Name the final controller and verify that only one event fires.
+
+## Correct the evidence
+
+Write JSON alongside the study. Pass it with `block STUDY --marks guide.json --out work/revision-02`. A new candidate preserves the prior one. This example describes a planted right-hand greeting with two rigid arm endpoints per drawing.
+
+```json
+{
+  "view": "front",
+  "support": "stand",
+  "frames": {
+    "1": {
+      "hip": [0.50, 0.58], "neck": [0.50, 0.34], "head": [0.50, 0.27],
+      "right_arm": [[0.40, 0.34], [0.39, 0.58]],
+      "left_arm": [[0.60, 0.34], [0.61, 0.58]]
+    },
+    "12": {
+      "hip": [0.51, 0.57], "neck": [0.49, 0.33], "head": [0.48, 0.26],
+      "right_arm": [[0.40, 0.36], [0.35, 0.14]],
+      "left_arm": [[0.59, 0.34], [0.62, 0.57]]
+    }
+  },
+  "actions": {
+    "12": {
+      "what": "Reach with the right hand",
+      "read": "The forearm clears the head while both soles stay flat",
+      "focus": "right_arm",
+      "tolerance": 0.05,
+      "event": "Signal"
+    }
+  }
+}
+```
+
+Use one-based delivery ticks. The picture origin is the top left. Each point is `[u,v]` in fractions of width and height. A third number is relative depth towards the camera in picture heights. Supply meaningful relative depths for the entire chain or keep it planar. Use the centre of each end face, especially on a block pointing at the camera. Use three points for a human limb, ordered base, elbow or knee, then tip. A torso needs hip and neck, or both paired shoulders and hips. Omit hidden joints. Check the support and counterweight on the performed take.
+
+| Entry | Meaning |
+| --- | --- |
+| `"cuts": [16,42]` | First frame of each new shot. Replaces guessed boundaries. Frame 1 is implicit. |
+| `"views": {"16":"right"}` | Side for the shot starting at F16. Other shots use the global view. |
+| `"panels": [1,12,24]` | One tick for each still, strictly increasing. The original video clock stays intact. |
+| `"pins": [8,9,10]` | Keep observed timing accents through curve reduction. Read the warning for any pin with no observation. |
+| `"actions"` | A named cue needs an observed frame. An optional `focus` checks an arm tip, leg tip or head in the played picture. Tolerance is a fraction of picture height. |
+| `"plants": [{"part":"left_leg","at":[-0.54,0],"from":1,"to":8,"yaw":0,"blend":2}]` | World print in local stage studs. Hold from F1 through F8. Use a short blend into or away from it. |
+| `"flights": [{"from":8,"to":20,"height":2.4}]` | Last supported and first landed ticks. Arc height is above their centre-to-centre line. Only the interior is airborne. |
+
+- A marks file that contains only actions, timing or support leaves detection on. With manual poses, use `--assist` for additional detections. Use `--track` for short two-way optical flow between marked frames. Marked frames win. Protect a change of shot with a cut.
+- Give stationary feet or specific prints and flights, never both for the same interval. Keep a translating actor on a consistent world floor. Add an explicit first free pose after a grab. A named event does not establish contact.
+- Keep the number of guides small enough to edit. If a landmark is wrong, repair the source measurement. If the measurement is right, correct attachment, swing, perspective or weight in the candidate.
+
+## Verify the played frames
+
+1. Compare the study's source sheets with `observations/observations-*.jpg`. Orange captions identify skipped frames. Read `points.json` for measured coordinates, method, cuts and uncertainty. Check `report.json` for coverage and assumed support. A failed solve can leave an observations-only sibling for a second attempt.
+2. Open `match-01.jpg` and `match.json` from the build review. Cyan rings show the observations, amber crosses the played endpoints. The pages prioritise large position or frame-to-frame errors. The report uses picture heights and excludes the step across a cut. A small error means the playback followed the measurement. Look at the underlying arm or leg to catch an incorrect measurement.
+3. Inspect the shot in silhouette and from the side without the camera move. Check when the hips load, when the acting tip overtakes the torso, and when the free side settles. Check for a broken shoulder, a leg sliding under weight, a one-frame reversal, a swallowed hold, a late takeoff or an early release. Scrub at least two frames each side of the problem. Fix the earliest bad pose and retest its neighbours.
+4. Keep the story, role names, event clock, accepted contacts and frame boundaries intact through revisions. Run another checked build and compare with the previous candidate. Preserve the version with the clearer acting and verified support. Do not accept a quieter curve that erases a hit or a stronger image that breaks the game handoff. Only sign off after watching the result.
+
+## Research behind the checks
+
+[R6 walk feedback](https://devforum.roblox.com/t/feedback-on-2nd-r6-walk-animation/1779706) and [R6 combo feedback](https://devforum.roblox.com/t/feedback-on-r6-combo-animation/707780) motivate checking weight and the shoulder through a moving silhouette. Compare the [footskate cleanup work by Kovar, Schreiner and Gleicher](https://graphics.cs.wisc.edu/Papers/2002/KSG02/) when identifying a planted interval and blending its boundaries. Here each R6 leg is one rigid block. There is no extra knee to solve.
+
+After the R6 study, review [ATHLETE.X, 5.90–6.50 s](https://www.youtube.com/watch?v=OVP9-L5qmO8&t=5s). The near foot drops, the hips pass over it and the rear leg opens late. For the [AcuSpike approach, 20.30–22.30 s](https://www.youtube.com/watch?v=FMtUqoxfR50&t=20s), compare the arms trailing during the long braking step with their forward swing at launch. Use those transitions to choose support and arm keys. Keep any footage private and separate from distributable work.

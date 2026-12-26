@@ -1,0 +1,340 @@
+"""Turn named observations into sparse, independent R6 channels. No media, Blender or game writes."""
+
+from collections import defaultdict
+import math
+
+import numpy as np
+
+from landmarks import CHAINS, SIDES
+
+
+def length(v):
+    return float(np.linalg.norm(v))
+
+
+def unit(v):
+    return v / max(length(v), 1e-10)
+
+
+def spin(axis, angle):
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    a, b = (axis + 1) % 3, (axis + 2) % 3
+    mat = np.eye(3)
+    mat[a, a], mat[a, b], mat[b, a], mat[b, b] = c, -s, s, c
+    return mat
+
+
+def close_angle(value, previous):
+    return previous + ((value - previous + 180) % 360 - 180)
+
+
+def angles(direction, sign, previous=None):
+    """Choose a continuous swing/spread representation even through a sideways extension."""
+    x, y, z = unit(direction)
+    old = np.zeros(2) if previous is None else previous
+    swing = math.degrees(math.atan2(y, -z)) if math.hypot(y, z) > 0.005 else old[0]
+    out = math.degrees(math.asin(np.clip(x * sign, -1, 1)))
+    # A bent arm can cross the lateral pole without rolling 180 degrees around itself.
+    choices = [np.array([swing, out]), np.array([swing + 180, 180 - out])]
+    if previous is None:
+        return choices[0]
+    # A high spread branch represents the same ray but also turns the side
+    # of the block inward. Only cross that pole on a genuine lateral reach.
+    # Otherwise the shoulder pivot teleports to the wrong edge of the block.
+    candidates = [close_angle(c, old) for c in choices]
+    if max(abs(out), abs(old[1])) < 65:
+        return candidates[0]
+    return min(candidates, key=lambda q: length(q - old))
+
+
+def trunk(data):
+    p = data["xyz"]
+    spine = unit(p["neck"] - p["hip"])
+    lean = math.degrees(math.atan2(spine[1], spine[2]))
+    tilt = -math.degrees(math.asin(np.clip(spine[0], -1, 1)))
+    mat = spin(0, -lean) @ spin(1, -tilt)
+    twist = 0.0
+    if "right_shoulder" in p and "left_shoulder" in p:
+        span = mat.T @ (p["right_shoulder"] - p["left_shoulder"])
+        if length(span[:2]) > 0.15 * length(p["neck"] - p["hip"]) and span[0] > 0:
+            twist = np.clip(math.degrees(math.atan2(span[1], span[0])), -70, 70)
+    return lean, tilt, twist, mat @ spin(2, twist)
+
+
+def bend(data, part, chest, previous, classic):
+    """Map two guide bones onto one translating, rigid forearm or shin."""
+    p = data["xyz"]
+    a, b, c = CHAINS[part]
+    if a not in p or c not in p:
+        return {}
+    sign = 1 if part.startswith("right") else -1
+    leg = part.endswith("_leg")
+    minimum = 0.07 * length(p["neck"] - p["hip"])
+    rigid = part in data["rigid"] or b not in p
+    base = p[a]
+    middle = (base + p[c]) * 0.5 if rigid else p[b]
+    if min(length(middle - base), length(p[c] - middle)) < minimum:
+        return {}
+    u, d = unit(middle - base), unit(p[c] - middle)
+    if not rigid:
+        # Preserve the direction at the acting end. A very folded elbow needs
+        # some of the shoulder-to-wrist line to keep its silhouette readable.
+        d = unit(0.76 * d + 0.24 * unit(p[c] - base))
+    # Classic expects both directions in actor space. The portable actor's arms
+    # are chest-local. Supplying the same angles would turn the chest twice.
+    if not classic and not leg:
+        u, d = chest.T @ u, chest.T @ d
+    guide = angles(u, sign, previous.get(b))
+    block = angles(d, sign, previous.get(part))
+    previous[part], previous[b] = block, guide
+    slide = 0.0 if rigid else (0.66 if leg else 0.55)
+    # A pure rigid direction has the same upper and lower angle. Keep a
+    # consistent shape across occlusions and across mixed manual/Vision frames.
+    return {part: np.r_[block, 0.0], b: np.r_[guide, slide]}
+
+
+def shape(data, previous, classic, stand):
+    lean, tilt, twist, chest = trunk(data)
+    if "lean" in previous:
+        lean = close_angle(lean, previous["lean"])
+    previous["lean"] = lean
+    out = {"lean": lean, "tilt": tilt, "twist": twist}
+    p = data["xyz"]
+    if "head" in p or "crown" in p:
+        crown = p.get("crown", p.get("head"))
+        if length(crown - p["neck"]) > length(p["neck"] - p["hip"]) * 0.08:
+            ray = unit(crown - p["neck"])
+            # The neck-to-crown line gives tilt, not a look target or independent eyes.
+            pitch = math.degrees(math.atan2(-ray[1], ray[2]))
+            roll = -math.degrees(math.asin(np.clip(ray[0], -1, 1)))
+            out["look"] = np.array(
+                [
+                    twist,
+                    -lean + np.clip(close_angle(pitch, -lean) + lean, -32, 32),
+                    tilt + np.clip(roll - tilt, -30, 30),
+                ]
+            )
+    for part in CHAINS:
+        if stand and part.endswith("_leg"):
+            continue
+        out.update(bend(data, part, chest, previous, classic))
+    return out
+
+
+def simplify(times, values, tolerance, pinned):
+    """Keep extrema and the strongest unrepresented breakdown on each individual track."""
+    t = np.asarray(times, float)
+    p = np.array([np.atleast_1d(v) for v in values])
+    keep = {0, len(t) - 1} | {i for i, f in enumerate(times) if f in pinned}
+    for i in range(1, len(t) - 1):
+        left, right = p[i] - p[i - 1], p[i + 1] - p[i]
+        if np.any((left * right < 0) & (np.minimum(abs(left), abs(right)) > tolerance)):
+            keep.add(i)
+    edges = sorted(keep)
+    pending = list(zip(edges, edges[1:]))
+    while pending:
+        i, j = pending.pop()
+        if j - i < 2:
+            continue
+        u = ((t[i + 1 : j] - t[i]) / (t[j] - t[i]))[:, None]
+        predicted = p[i] + u * (p[j] - p[i])
+        error = (abs(predicted - p[i + 1 : j]) / tolerance).max(axis=1)
+        k = int(np.argmax(error))
+        if error[k] > 1.0:
+            mid = i + 1 + k
+            keep.add(mid)
+            pending.extend([(i, mid), (mid, j)])
+    return sorted(keep)
+
+
+def sparse(samples, observations, pins, cuts, classic):
+    selected = defaultdict(dict)
+    # A separate line per channel. A fast hand must not plant an incidental
+    # hip key on every frame. Keep the two ends of a hold around a cut.
+    for start, stop in zip(cuts, [*cuts[1:], math.inf]):
+        tracks = defaultdict(list)
+        for f, row in sorted(samples.items()):
+            if start <= f < stop:
+                for name, val in row.items():
+                    tracks[name].append((f, val))
+        for name, items in tracks.items():
+            frames, values = zip(*items)
+            v = np.array(values)
+            margin = 3.0
+            if name in ("move", "travel", "hip", "up") or name.endswith("_shift"):
+                margin = 0.028
+            elif name.endswith(("_elbow", "_knee")):
+                margin = np.array([5.0, 5.0, 0.09])
+            # Dampen measurement noise only. Preserve a manual correction, a
+            # contact, a cut and every abrupt pose seen on an adjoining drawing.
+            filtered = v.copy()
+            for i, f in enumerate(frames[1:-1], 1):
+                if (
+                    f in pins
+                    or observations[f]["method"] == "marks"
+                    or frames[i + 1] - frames[i - 1] > 4
+                ):
+                    continue
+                med = np.median(v[i - 1 : i + 2], axis=0)
+                filtered[i] = v[i] + np.clip((med - v[i]) * 0.55, -margin * 1.5, margin * 1.5)
+            for i in simplify(frames, filtered, margin, pins):
+                selected[frames[i]][name] = filtered[i]
+    rows = {}
+    for f, keys in sorted(selected.items()):
+        row = {}
+        for name, v in keys.items():
+            if classic and name.endswith(("_knee", "_elbow", "_shift")):
+                continue
+            if classic and name in CHAINS:
+                continue
+            row[name] = np.round(v, 5).tolist()
+        if classic:
+            for part, (_, guide, _) in CHAINS.items():
+                if part in keys or guide in keys or part + "_shift" in keys:
+                    u = samples[f][guide] if guide not in keys else keys[guide]
+                    d = samples[f][part] if part not in keys else keys[part]
+                    row[part] = dict(
+                        up=np.round(u[:2], 4).tolist(),
+                        low=np.round(d[:2], 4).tolist(),
+                        slide=round(float(u[2]), 4),
+                        roll=round(float(d[2]), 4),
+                    )
+                    shift = part + "_shift"
+                    if shift in samples[f]:
+                        row[part]["push"] = np.round(keys.get(shift, samples[f][shift]), 5).tolist()
+        if row:
+            rows[str(f)] = row
+    return rows
+
+
+def floor(samples, cuts=(1,)):
+    """Look for quiet prints within each shot. A camera cut is not a step."""
+    confirmed = 0
+    for a, b in zip(cuts, [*cuts[1:], math.inf]):
+        group = [d["uv"] for f, d in samples.items() if a <= f < b]
+        if not group:
+            continue
+        for side in SIDES:
+            key = side + "_ankle"
+            rows = [row[key] for row in group if key in row]
+            if len(rows) < max(2, len(group) * 0.55):
+                if len(rows) > 1 and np.max(np.ptp(rows, axis=0)) > 0.07:
+                    return False
+                continue
+            span = np.ptp(np.percentile(rows, [5, 95], axis=0), axis=0)
+            if np.max(span) > 0.043 or np.max(np.ptp(rows, axis=0)) > 0.09:
+                return False
+            confirmed += 1
+    # Insufficient evidence across the whole performance. Cropped feet
+    # alone cannot decide whether an actor is standing or travelling.
+    return confirmed >= 2 and all(
+        sum(side + "_ankle" in row["uv"] for row in samples.values()) >= 2 for side in SIDES
+    )
+
+
+def bar(data, aspect):
+    uv = data["uv"]
+    return max(0.02, length((uv["neck"][:2] - uv["hip"][:2]) * [aspect, 1]))
+
+
+def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=False, plan=None):
+    """Estimate body motion per view. A cut cannot add travel or change a plant by itself."""
+    if not observed:
+        raise ValueError(
+            "No usable observations. Mark the visible torso and acting limb with --marks."
+        )
+    stand = support == "stand" or support == "auto" and floor(observed, cuts)
+    samples = {}
+    notes = []
+    start_at = np.zeros(2)
+    previous = {}
+    for start, stop in zip(cuts, [*cuts[1:], count + 1]):
+        group = {f: d for f, d in sorted(observed.items()) if start <= f < stop}
+        if not group:
+            notes.append(
+                f"F{start}-{stop - 1} has no pose evidence. Author the hidden action across this shot."
+            )
+            continue
+        height = float(np.median([bar(data, aspect) for data in group.values()]))
+        # Judge the lateral axis at the shot centre. Using the first
+        # oblique detection makes the actor walk away from the camera.
+        from refine import axes
+
+        right = axes(list(group.values()))[0, :2]
+        hips = np.array([s["uv"]["hip"] for s in group.values()])
+        center = np.median(hips, axis=0)
+        # Reference translation is a screen-space estimate. Travel is opt-in
+        # for a known locked camera. A pan must not launch the character.
+        for f, data in group.items():
+            row = shape(data, previous, classic, stand)
+            uv = data["uv"]["hip"]
+            x = (uv[0] - center[0]) * aspect * 2 / height
+            z = (center[1] - uv[1]) * 2 / height
+            if stand:
+                row["move"] = right * np.clip(x, -0.23, 0.23)
+                # Shift over the support, keeping both block tops in the torso.
+                row["hip"] = np.clip(1.88 + z, 1.25, 1.97)
+            else:
+                if travel:
+                    delta = right * (uv[0] - hips[0, 0]) * aspect * 2 / height
+                    row["move" if classic else "travel"] = (
+                        start_at + delta if classic else np.r_[start_at + delta, 0.0]
+                    )
+                row["hip"] = np.clip(1.88 + z, 1.25, 2.5)
+                if classic:
+                    row["up"] = 0.0
+                else:
+                    row.update(right_clearance=0.0, left_clearance=0.0)
+            samples[f] = row
+        if travel and not stand:
+            start_at = start_at + right * (hips[-1, 0] - hips[0, 0]) * aspect * 2 / height
+    missing = []
+    for part in CHAINS:
+        if stand and part.endswith("_leg"):
+            continue
+        if not any(part in row for row in samples.values()):
+            missing.append(part)
+    if len(missing) == (2 if stand else 4):
+        raise ValueError(
+            "No acting limb in this observation. Mark its base and tip in the source picture."
+        )
+    if missing:
+        notes.append(
+            "Unmeasured "
+            + ", ".join(missing)
+            + ". Stage the counterweight from the story before delivery."
+        )
+    if not stand:
+        notes.append(
+            "Free legs are an estimate. Mark support intervals, travel, takeoff and landing before delivery."
+        )
+    from seating import constrain
+    from refine import stabilize, calibrate, adjust_tips
+
+    if plan:
+        stabilize(samples, observed, cuts, pins, plan["fps"])
+    legs = {"left_leg": [-0.55, 0.0], "right_leg": [0.55, 0.0]} if stand else {}
+    corrections = constrain(samples, observed, legs, classic, cuts)
+    if plan:
+        from grounding import turns, flight_preview, adjoining_support, plant_preview
+
+        if not stand and support == "auto" and not plan.get("plants") and not plan.get("flights"):
+            notes.extend(turns(observed, samples, cuts, plan, pins))
+            if plan["flights"]:
+                notes.extend(adjoining_support(observed, samples, plan, pins))
+        plant_preview(observed, samples, plan.get("plants", []))
+        flight_preview(observed, plan.get("flights", []), classic)
+        calibrate(observed, cuts, plan)
+        adjust_tips(samples, observed, plan)
+    if corrections:
+        notes.append(
+            "Inspect attachment offsets on "
+            + ", ".join(sorted(corrections))
+            + ". Torso and head clearance changed the first placement."
+        )
+    if plan and plan.get("flights") and not classic:
+        for row in samples.values():
+            row.pop("left_clearance", None)
+            row.pop("right_clearance", None)
+    rows = sparse(samples, observed, pins, cuts, classic)
+    return rows, legs, notes

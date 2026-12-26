@@ -1,0 +1,89 @@
+# R6 Cinematic
+
+A local animation toolkit and [agent skill](SKILL.md) for Roblox R6. Start from a clip, a storyboard or an existing performance. Get editable poses, a camera, comparison sheets and a checked game export. The six blocks stay rigid.
+
+The included landmark model runs on CPU through OpenCV. Training used procedurally projected boxes. Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
+
+## Try it
+
+Use Python 3.10 or newer. These commands use a POSIX shell. On Windows use `.venv\Scripts\python.exe` in place of `python` after creating the virtual environment.
+
+```sh
+git clone https://github.com/Temicide/r6-cinematic.git
+cd r6-cinematic
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python scripts/r6.py doctor
+python tests/benchmark.py greeting stop groove
+```
+
+The benchmark draws three original examples in temporary folders, recovers their movements from the pictures and compares the final posed blocks with the original endpoints. It needs neither Blender nor Roblox Studio.
+
+For a first export, use one of the [nine example plans](examples/). Install FFmpeg and ffprobe for video input and playblasts.
+
+```sh
+python scripts/r6.py build examples/greeting.json --fast --out work/greeting
+python scripts/r6.py verify work/greeting --source examples/greeting.json
+```
+
+Inspect `work/greeting/review/` for the performance, spacing, weight and camera checks. The Roblox kit is under `work/greeting/game/`. See [playing a clip or a full scene](references/playback.md).
+
+## From a clip to an editable take
+
+Use local media you have permission to use. Decide the beats first. The example is for a front-facing character who keeps both feet planted. Supply your own reference and your own confirmation. An agent should use the user's actual reply.
+
+```sh
+python scripts/r6.py study work/hello --clip ./hello.mp4 --name Hello \
+  --story-text "Plant both feet, turn toward the viewer, wave the right arm and lower it." \
+  --agree "I confirm this right-handed wave." \
+  --view front --support stand --detector r6 --fast
+```
+
+The `--fast` flag runs ingest, blocking, diagnostics and export in one invocation. For a configured Blender installation use `--build` to include the editable scene or `--render` to also render a clean movie. With an existing confirmed `STORY.md`, omit the two story arguments. Use `--delegated` only for explicit delegation. Use `study` alone to prepare a reference before making those decisions.
+
+| Path inside `work/hello/blocked/` | What to check |
+| --- | --- |
+| `observations/` | Actor side, skipped frames, measured points and estimates |
+| `motion.json` | Editable channels, camera keys, poses, event ticks and support |
+| `build/Hello/review/` | Reference comparisons, played endpoints, silhouettes, arcs and timing |
+| `build/Hello/qa.json` | Exact frames for errors and visual warnings |
+| `build/Hello/game/` | Verified exports when blocking errors are clear |
+
+Inspect the source and played pictures together. A clean geometry check cannot spot every wrong gesture. Correct a missed hand or cut with [measured guides](references/blocking.md). For example, rerun `python scripts/r6.py block work/hello --marks guide.json --out work/revision --fast`. Each candidate keeps the original study intact. Edit the candidate directly for acting, timing, contacts and camera polish. Use `build` again after an edit. A failed check keeps the review and withholds the game export.
+
+## What it can see
+
+- **R6 video** works best on one well-framed character with distinct blocks. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
+- **Human references** can use Apple Vision on supported macOS systems with the Swift compiler. Manual points work cross-platform. **Stills** can be timed as panels. One still cannot specify a full movement.
+- **Measured recordings** can restore the six native blocks and camera from matching transform samples. Props, ownership, sound cues and gameplay handoffs need explicit authoring.
+- **Depth, cropped hands, spinning silhouettes, camera motion and close contact** can be ambiguous. Review the overlays. The estimator is an aid for blocking and timing. It cannot certify a professional result or recover hidden action from pixels alone.
+
+## Install as a skill
+
+Clone into a fresh `~/.agents/skills/r6-cinematic` folder for personal use, or a project's `.agents/skills/r6-cinematic` folder for that project. Do not overwrite a customised installation. Install the requirements in a virtual environment in that checkout, or point `R6_PYTHON` at a prepared Python interpreter. Use `$r6-cinematic` with a brief, references and a destination rig. The entry point is [SKILL.md](SKILL.md). The CLI also runs on its own.
+
+## Optional tools
+
+| Tool | Use |
+| --- | --- |
+| FFmpeg and ffprobe | Video extraction, playblasts, sound timing and movie verification |
+| Blender | Set `BLENDER` if it is outside the normal search paths. The stock path uses an existing original Aeresei V2.22 R6 rig via `R6_RIG`. For your own rig use [edited scenes and calibrated centre maps](references/production.md). |
+| Studio and Rojo | Set `R6_STUDIO_RIG` to a reviewed script-free R6 model for the optional `lab` preview. The stock binary conversion requires Rojo. |
+| Lune | Runs additional Luau playback comparisons when installed |
+
+Rigs, games and source footage are separate from this project. The default release ZIP can include a local rig. Use `finish --portable` to omit the Blender file and Studio preview. Review your own assets, rights and notes before sharing any export. These tools never publish an animation to Roblox.
+
+## Development
+
+```sh
+python scripts/r6.py test
+python scripts/r6.py test --blender
+python tests/benchmark.py greeting stop groove walk dash point trick flip
+```
+
+The Blender tests require the stock master. See the [benchmark and limits](references/benchmark.md), [training code](training/README.md), [motion format](references/motion.md), [posing](references/decisions.md), [timing](references/timing.md) and [camera](references/camera.md) guides.
+
+For a bug report, include a minimal original example, the command, the first incorrect frame and what should have happened. For changes to the solver, include a regression test and compare both motion quality and coverage. Keep private media, credentials and third-party rigs outside pull requests.
+
+[MIT license](LICENSE) for the code, examples and included synthetic weights. Third-party tools and materials retain their own terms. This project is independent of Roblox.

@@ -1,0 +1,53 @@
+{
+  "name":"DoubleTake",
+  "mode":"both",
+  "stage":"ground",
+  "fps":24,
+  "frames":72,
+  "cadence":"mixed",
+  "actors":{
+    "Courier":{
+      "style":"rig",
+      "feet":{"left_leg":[-0.56,0.12],"right_leg":[0.57,-0.1]},
+      "keys":{
+        "1":{"move":[-0.1,0.0],"hip":1.89,"look":[28,-9,3],"lean":6,"twist":18,"tilt":3,"right_arm":[8,4,0],"left_arm":[-12,7],"right_elbow":[-7,7,0.41],"left_elbow":[-17,10,0.52]},
+        "6":{"look":[30,-10,4],"hip":1.87,"right_arm":[11,4,2],"right_elbow":[-7,8,0.47]},
+        "9":{"look":[-11,3,-5],"lean":3,"move":[-0.08,-0.04]},
+        "12":{"twist":-12,"look":[-36,8,-7],"hip":1.915,"tilt":-5,"left_arm":[-19,16],"right_elbow":[-13,12,0.48]},
+        "15":{"right_arm":[-16,21,-5],"lean":-5,"twist":-18,"right_elbow":[-20,16,0.48]},
+        "18":{"hip":1.68,"look":[-27,2,6],"lean":12,"move":[0.14,0.11],"right_arm":[12,38,-14],"right_elbow":[-4,27,0.55],"left_elbow":[-11,12,0.5],"right_arm_shift":[-0.0,0,0]},
+        "21":{"tilt":2,"right_arm":[72,46,-17],"left_arm":[6,8],"right_elbow":[34,44,0.58],"left_elbow":[-10,11,0.64],"right_arm_shift":[-0.014,0,0.06]},
+        "24":{"hip":1.84,"lean":-6,"twist":-7,"move":[0.1,0.02],"right_arm":[141,36,-2],"look":[-24,6,4],"right_elbow":[100,50,0.5],"right_arm_shift":[-0.048,0,0.21]},
+        "27":{"right_arm":[167,16,5],"tilt":11,"left_arm":[-12,17],"right_elbow":[119,41,0.46],"left_elbow":[-26,19,0.68],"right_arm_shift":[-0.069,0,0.3]},
+        "30":{"hip":1.83,"lean":-2,"twist":-11,"right_arm":[159,20,7],"right_elbow":[117,44,0.49],"right_arm_shift":[-0.064,0,0.28]},
+        "34":{"right_arm":[148,51,-20],"tilt":1,"look":[-29,3,-4],"right_elbow":[109,58,0.51],"right_arm_shift":[-0.037,0,0.16]},
+        "39":{"move":[0.03,0.01],"hip":1.845,"right_arm":[169,20,10],"lean":-7,"tilt":8,"right_elbow":[116,42,0.52],"left_elbow":[-21,13,0.6],"right_arm_shift":[-0.071,0,0.31]},
+        "44":{"right_arm":[151,46,-19],"twist":-16,"look":[-29,7,0],"hip":1.83,"tilt":3,"right_elbow":[108,55,0.52],"right_arm_shift":[-0.058,0,0.25]},
+        "48":{"right_arm":[159,32,-3],"left_arm":[2,7],"lean":-2,"right_elbow":[97,51,0.49],"right_arm_shift":[-0.078,0,0.34]},
+        "51":{"look":[-25,-2,2],"hip":1.85,"right_arm":[125,41,12],"right_elbow":[70,33,0.49],"left_elbow":[-12,7,0.6],"right_arm_shift":[-0.064,0,0.28]},
+        "55":{"tilt":-5,"right_arm":[48,22,10],"left_arm":[-17,12],"lean":8,"move":[0.12,0.08],"right_elbow":[17,22,0.58],"right_arm_shift":[-0.007,0,0.03]},
+        "58":{"right_arm":[-14,8,3],"hip":1.73,"twist":-5,"right_elbow":[-16,9,0.42],"left_elbow":[-18,13,0.5],"right_arm_shift":[-0.0,0,0]},
+        "62":{"look":[-30,6,-3],"lean":1,"hip":1.9,"move":[0.06,0],"tilt":1,"right_arm":[14,8,0],"right_elbow":[-6,9,0.53]},
+        "67":{"right_arm":[4,5,0],"left_arm":[-4,8],"hip":1.87,"right_elbow":[-7,7,0.47],"left_elbow":[-7,7,0.62]},
+        "72":{"hip":1.89,"lean":3,"twist":-12,"look":[-26,3,1],"right_arm":[7,6,0],"right_elbow":[-4,9,0.48],"left_elbow":[-11,9,0.56]}
+      }
+    }
+  },
+  "shots":[
+    {"frame":1,"label":"Waiting","keys":{"1":[3.4,10.6,3.45,0,0,2.7,34,0],"15":[3.15,10.5,3.4,0,0,2.75,33.5,0]}},
+    {
+      "frame":16,
+      "label":"Recognise",
+      "keys":{"16":[3.3,7.1,3.85,0,0,3.5,38,-3],"34":[3.1,7.8,3.52,0.6,0,3.98,43,-1],"48":[3.3,8.0,3.65,0.55,0,3.9,44,0]}
+    },
+    {"frame":49,"label":"Answer","keys":{"49":[4.2,10.8,3.88,0.36,0,2.96,35,0],"72":[3.9,10.55,3.7,0,0,2.68,34,0]}}
+  ],
+  "events":{"12":"Notice","27":"Wave"},
+  "beats":[
+    {"frame":12,"read":"Gaze reaches the viewer before the torso squares up.","event":"Notice","visible":["Courier.head"]},
+    {"frame":27,"read":"Show the raised right hand clear of the side of the head.","event":"Wave","visible":["Courier.head","Courier.right_arm"]},
+    {"frame":44,"read":"Second sweep is smaller than the first.","visible":["Courier.right_arm"]},
+    {"frame":72,"read":"The head stays turned after the arm settles.","visible":["Courier.head"]}
+  ],
+  "notes":"Original acting exercise. A courier recognises a friend, waves twice and waits for an answer. The glance leads. The planted stance keeps the chest free to lean. The arm block follows the wave. The elbow guide leads it up, stays wider through the wrist reversal and falls away first. Lift and draw the shoulder inward with right_arm_shift through the wave, then settle it as the elbow drops."
+}

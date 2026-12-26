@@ -1,0 +1,451 @@
+"""One local reference pass. Build a candidate beside the evidence, without modifying the study."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+
+from landmarks import VIEW, capture, coherent, detect, drawing, sheets
+from grounding import intervals
+from retarget import motion
+import story
+
+
+def unique(pairs):
+    d = {}
+    for key, value in pairs:
+        if key in d:
+            raise ValueError(f"Two entries for {key!r} in a reference file")
+        d[key] = value
+    return d
+
+
+def read(path):
+    with Path(path).open(encoding="utf8") as file:
+        result = json.load(file, object_pairs_hook=unique)
+    if not isinstance(result, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return result
+
+
+def write(path, data):
+    with Path(path).open("x", encoding="utf8") as file:
+        json.dump(data, file, indent=2, allow_nan=False)
+        file.write("\n")
+
+
+def local(src, name):
+    file = (src / name).resolve(strict=True)
+    if not file.is_file() or not file.is_relative_to(src):
+        raise ValueError(f"Expected a study file inside {src}: {name}")
+    return file
+
+
+def frame(value, n, label):
+    if isinstance(value, str) and re.fullmatch("[1-9][0-9]*", value):
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= n:
+        raise ValueError(f"{label} needs an integer frame in 1..{n}")
+    return value
+
+
+def boundary(data, n, defaults):
+    cuts = data.get("cuts", defaults)
+    if not isinstance(cuts, list):
+        raise ValueError("cuts needs the first frame of each new shot")
+    values = [frame(q, n, "cut") for q in cuts]
+    if values != sorted(set(values)):
+        raise ValueError("List unique cuts in increasing order")
+    return sorted({1, *values})
+
+
+def schedule(src, plan, opts, marks):
+    """Clip frame numbers never drift. An untimed panel is placed only once."""
+    n = plan["frames"]
+    if type(n) is not int or not 2 <= n <= 1000000:
+        raise ValueError("Set the duration for stills with --frames, at least two ticks")
+    if plan["clip"]:
+        if (opts.frames is not None and opts.frames != n) or "panels" in marks:
+            raise ValueError("Preserve the clip clock. Use panels with stills only.")
+        return {f: local(src, f"ref/{f:04d}.jpg") for f in range(1, n + 1)}, {}
+    stills = plan["stills"]
+    if not stills or len(stills) > n:
+        raise ValueError("Supply one or more stills and at least one tick per panel")
+    positions = marks.get("panels")
+    if positions is None:
+        positions = [1 + round(i * (n - 1) / max(1, len(stills) - 1)) for i in range(len(stills))]
+    if not isinstance(positions, list) or len(positions) != len(stills):
+        raise ValueError("panels needs one delivery frame per still, in order")
+    times = [frame(f, n, "panel") for f in positions]
+    if times != sorted(set(times)):
+        raise ValueError("Panel times must increase")
+    return {f: local(src, p) for f, p in zip(times, stills)}, {
+        f: i + 1 for i, f in enumerate(times)
+    }
+
+
+def dimensions(paths, frames):
+    ratios = {}
+    for f in frames:
+        image = cv2.imread(str(paths[f]), cv2.IMREAD_REDUCED_COLOR_2)
+        if image is None:
+            raise ValueError(f"Unreadable study image {paths[f]}")
+        h, w = image.shape[:2]
+        ratios[f] = w / h
+    if not ratios:
+        raise ValueError("No source samples to observe")
+    return ratios
+
+
+def box_arg(value):
+    try:
+        q = [float(i) for i in value.split(",")]
+    except (TypeError, ValueError, AttributeError):
+        q = []
+    if len(q) != 4 or not (0 <= q[0] < q[2] <= 1 and 0 <= q[1] < q[3] <= 1):
+        raise ValueError("--box needs left,top,right,bottom within 0..1")
+    return q
+
+
+def observations(plan, paths, marks, opts):
+    n = plan["frames"]
+    unknown = set(marks) - {
+        "frames",
+        "panels",
+        "pins",
+        "cuts",
+        "view",
+        "views",
+        "support",
+        "actions",
+        "plants",
+        "flights",
+    }
+    if unknown:
+        raise ValueError("Unknown marks fields: " + ", ".join(sorted(unknown)))
+    cuts = boundary(marks, n, plan["cuts"])
+    if not isinstance(marks.get("pins", []), list):
+        raise ValueError("pins needs a list of frames")
+    pins = {frame(f, n, "pin") for f in marks.get("pins", [])}
+    if not isinstance(marks.get("actions", {}), dict):
+        raise ValueError("actions must be keyed by delivery frame")
+    pins.update(frame(k, n, "action") for k in marks.get("actions", {}))
+    plan["plants"], plan["flights"], contact_pins = intervals(marks, n)
+    pins.update(contact_pins)
+    if not isinstance(marks.get("frames", {}), dict):
+        raise ValueError("frames needs an object keyed by delivery frame number")
+    manual = {frame(f, n, "mark"): values for f, values in marks.get("frames", {}).items()}
+    if set(manual) - set(paths):
+        raise ValueError("Mark a delivery frame where a source panel exists. Check panels.")
+    if not isinstance(marks.get("views", {}), dict):
+        raise ValueError("views needs one camera side per cut frame")
+    sides = {frame(f, n, "view"): v for f, v in marks.get("views", {}).items()}
+    view = marks.get("view", opts.view)
+    if set(sides) - set(cuts) or any(q not in (*VIEW, "auto") for q in [view, *sides.values()]):
+        raise ValueError("Use auto, front, back, left or right at the start of each shot")
+
+    def camera(f):
+        return sides.get(max(a for a in cuts if a <= f), view)
+
+    if opts.every < 1:
+        raise ValueError("--every must be at least 1")
+    if opts.track and (not plan["clip"] or len(manual) < 2):
+        raise ValueError("Tracking needs at least two marked drawings in a clip")
+    if (opts.travel or plan["plants"] or plan["flights"]) and marks.get(
+        "support", opts.support
+    ) == "stand":
+        raise ValueError("Use free support for travel, individual plants or a flight")
+    box = box_arg(opts.box)
+    rows, rejected = {}, {}
+    if opts.assist and not manual:
+        raise ValueError("Use --assist only with frames in --marks")
+    if manual and not opts.assist and (opts.detector != "auto" or opts.every != 1):
+        raise ValueError("Use --assist for detection alongside measured frames")
+    sample = not manual or opts.assist
+    todo = set()
+    if sample:
+        todo = (
+            set(range(1, n + 1, opts.every)) | pins | set(cuts) | {a - 1 for a in cuts} | {n}
+        ) & set(paths)
+        if not plan["clip"]:
+            todo = set(paths)
+        todo -= set(manual)
+    ratios = dimensions(paths, sorted(todo | set(manual)))
+    for f, values in manual.items():
+        rows[f] = drawing(values, ratios[f], camera(f), f"F{f}")
+    if opts.track:
+        from trace_marks import trace
+
+        traced, missed = trace(paths, rows, cuts, ratios, plan["fps"])
+        rows.update(traced)
+        rejected.update(missed)
+        todo -= set(traced)
+    if todo:
+        order = sorted(todo)
+        if opts.detector in ("auto", "r6"):
+            from screen_pose import load, observe, recover_turn
+
+            net = load()
+            guessed = {}
+            for f in order:
+                q, reason = observe(net, paths[f], box, camera(f))
+                if q is None:
+                    rejected[f] = reason
+                else:
+                    guessed[f] = q
+            # One tracker per shot. Alternating between a human elbow and
+            # an R6 shoulder edge injects a discontinuity in every swing.
+            for a, b in zip(cuts, [*cuts[1:], n + 1]):
+                part = [f for f in order if a <= f < b]
+                if part:
+                    guessed.update(
+                        recover_turn(
+                            net, paths, part, guessed, box, camera(a), plan["fps"], ratios[part[0]]
+                        )
+                    )
+                good = [f for f in part if f in guessed]
+                if opts.detector == "r6" or len(good) >= 0.65 * len(part):
+                    for f in good:
+                        rows[f] = guessed[f]
+                        rejected.pop(f, None)
+                    todo.difference_update(part)
+        if todo and opts.detector != "r6":
+            order = sorted(todo)
+            try:
+                found = capture([paths[f] for f in order])
+            except ValueError as exc:
+                if opts.detector == "human":
+                    raise
+                for f in order:
+                    rejected[f] = str(exc)
+                found = []
+            for f, data in zip(order, found):
+                data["frame"] = f
+                q, reason = detect(data, ratios[f], camera(f), box)
+                if q is None:
+                    rejected[f] = reason
+                else:
+                    rows[f] = q
+                    rejected.pop(f, None)
+    if plan["clip"] and not manual and "cuts" not in marks and ratios:
+        from landmarks import reframes
+
+        new = reframes(rows, cuts, float(np.median(list(ratios.values()))))
+        if new:
+            cuts = sorted(set(cuts) | set(new))
+            plan["estimated_cuts"] = new
+    rows = coherent(rows, rejected, cuts, plan["fps"])
+    return rows, rejected, cuts, pins, set(manual), ratios
+
+
+def facts(rows):
+    return {
+        str(f): dict(
+            method=d["method"],
+            roll=d.get("roll", 0),
+            turn=d.get("turn", False),
+            angle=list(map(float, d["angle"])),
+            rigid=sorted(d["rigid"]),
+            uncertainty=d.get("uncertainty", {}),
+            **{
+                kind: {k: v.round(7).tolist() for k, v in d[kind].items()} for kind in ("uv", "xyz")
+            },
+        )
+        for f, d in sorted(rows.items())
+    }
+
+
+def coverage(rows, cuts, n, fps, pins, clip):
+    notes = []
+    if missing := sorted(pins - set(rows)):
+        notes.append(
+            f"Pins without measured poses {missing}. Inspect their neighbours and supply explicit keys."
+        )
+    for start, stop in zip(cuts, [*cuts[1:], n + 1]):
+        group = sorted(f for f in rows if start <= f < stop)
+        if not group:
+            raise ValueError(
+                f"No subject resolved in shot F{start}–{stop - 1}. Check cuts and add actor marks."
+            )
+        if clip and len(group) < 2 and stop - start >= 3:
+            raise ValueError(
+                f"F{start}–{stop - 1} has only one usable drawing. Mark a second distinct frame."
+            )
+        if not clip:
+            continue
+        intervals = [
+            (a + 1, b - 1)
+            for a, b in zip([start - 1, *group], [*group, stop])
+            if b - a - 1 >= max(3, round(fps / 6))
+        ]
+        if intervals:
+            notes.append(
+                f"Unobserved ranges in F{start}–{stop - 1}: {intervals}. Inspect for missed accents."
+            )
+    return notes
+
+
+def media(src, dest, plan, paths):
+    """Only copy the study's frame range, panels and explicitly listed inputs."""
+    names = {p.relative_to(src) for p in paths.values()} | set(
+        map(Path, plan["stills"] + plan["extras"])
+    )
+    for name in sorted(names):
+        if name.is_absolute() or ".." in name.parts:
+            raise ValueError("Study input must use a local relative path")
+        file = local(src, name)
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            raise ValueError(f"Duplicate candidate media path {name}")
+        shutil.copyfile(file, target)
+
+
+def solve(opts):
+    import candidate
+
+    src = Path(opts.folder).resolve(strict=True)
+    story.require(src)
+    dest = Path(opts.out).absolute() if opts.out else src / "blocked"
+    if dest.is_symlink() or dest.exists():
+        raise ValueError(f"Preserving {dest}. Choose --out with a new directory.")
+    role = opts.role or candidate.DEFAULT
+    if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,47}", role):
+        raise ValueError("--role needs a cast identifier")
+    marks = read(opts.marks) if opts.marks else {}
+    support = marks.get("support", opts.support)
+    if support not in ("auto", "stand", "free"):
+        raise ValueError("Use auto, stand or free support")
+    original = (src / story.FILE).read_bytes()
+    plan = candidate.study(src, opts)
+    n = plan["frames"]
+    if type(plan["fps"]) is not int or not 1 <= plan["fps"] <= 120:
+        raise ValueError("Study needs integer fps in 1..120")
+    plan["tripod"] = opts.tripod or opts.travel
+    paths, panels = schedule(src, plan, opts, marks)
+    if opts.recording:
+        from recorded_motion import measure
+
+        observed, rejected, cuts, pins, manual, ratios = measure(
+            plan, opts, marks, candidate.CLASSIC
+        )
+    else:
+        if opts.source_role or opts.from_frame is not None:
+            raise ValueError("--source-role and --from-frame require --recording")
+        observed, rejected, cuts, pins, manual, ratios = observations(plan, paths, marks, opts)
+        if plan["plants"] or plan["flights"] or opts.travel:
+            support = "free"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent) as temp:
+        folder = Path(temp) / "take"
+        evidence = folder / "observations"
+        reviewed = sorted(set(observed) | set(rejected))
+        sheets(evidence, paths, observed, rejected, reviewed)
+        write(
+            evidence / "points.json",
+            {
+                "role": role,
+                "frames": facts(observed),
+                "rejected": rejected,
+                "cuts": cuts,
+                "pins": sorted(pins),
+                "panels": panels,
+                "aspect": ratios,
+                "recording": plan.get("recording"),
+            },
+        )
+        if opts.marks:
+            write(evidence / "marks.json", marks)
+        try:
+            notes = coverage(observed, cuts, n, plan["fps"], pins, plan["clip"])
+            if plan.get("estimated_cuts"):
+                notes.append(
+                    f"Possible same-set reframing cuts {plan['estimated_cuts']}. Compare both sides and override with cuts in the marks file."
+                )
+            if rejected:
+                notes.append(
+                    f"Skipped {len(rejected)} ambiguous readings. Inspect orange captions in observations."
+                )
+            if len(observed) == 1:
+                notes.append(
+                    "One still fixes a pose only. Author the approach and recovery before delivery."
+                )
+            if not plan["clip"] and "panels" not in marks:
+                notes.append(
+                    "The stills have no clock. The initial spacing is uniform. Retime from intent."
+                )
+            if len(set(round(r, 2) for r in ratios.values())) > 1:
+                notes.append("Panels have different aspect ratios. Check composition individually.")
+            aspect = float(np.median(list(ratios.values())))
+            plan["input_aspect"] = aspect
+            if opts.recording:
+                from recorded_motion import channels
+
+                rows, feet, warnings = channels(observed, candidate.CLASSIC)
+            else:
+                rows, feet, warnings = motion(
+                    observed,
+                    n,
+                    cuts,
+                    aspect,
+                    pins | manual,
+                    support,
+                    candidate.CLASSIC,
+                    travel=opts.travel,
+                    plan=plan,
+                )
+            for flight in plan.get("flights", []):
+                a, b = flight["from"], flight["to"]
+                pins.update([a, a + 1, (a + b) // 2, b - 1, b])
+            notes += warnings
+            media(src, folder, plan, paths)
+            if (src / story.FILE).read_bytes() != original:
+                raise ValueError("The agreement changed during analysis. Read it and regenerate.")
+            (folder / story.FILE).write_bytes(original)
+            story.require(folder)
+            candidate.build(
+                src, folder, plan, role, observed, rows, feet, cuts, pins, panels, marks, notes
+            )
+        except ValueError:
+            # A failed attempt is still useful to the next correction. Never
+            # leave a partial performance that looks ready to build.
+            i = 1
+            while (
+                where := dest.with_name(dest.name + f"-observations-{i}")
+            ).exists() or where.is_symlink():
+                i += 1
+            evidence.rename(where)
+            print("Review the failed observations in", where)
+            raise
+        write(
+            evidence / "report.json",
+            {
+                "observed": len(observed),
+                "skipped": len(rejected),
+                "pose_rows": len(rows),
+                "role": role,
+                "support": "stand" if feet else "free",
+                "source_story": hashlib.sha256(original).hexdigest(),
+                "notes": notes,
+            },
+        )
+        if dest.exists() or dest.is_symlink():
+            raise ValueError(f"Preserving new work in {dest}")
+        folder.rename(dest)
+    print(
+        f"Blocked {role}: {len(observed)} observations, {len(rows)} editable rows, {len(cuts)} shots in {dest}"
+    )
+    for note in notes:
+        print("Review:", note)
+    print(
+        "Open observations/observations-*.jpg. Check actor sides, contacts and timing against STORY.md."
+    )
+    if opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False):
+        return candidate.play(dest, opts)
+    print(f'Next: r6.py {candidate.NEXT} "{dest}"')
+    return 0
