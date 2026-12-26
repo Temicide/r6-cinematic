@@ -2,6 +2,49 @@
 
 
 def register(commands, ingest, portable=False):
+    capture = commands.add_parser(
+        "mocap", help="Fit a local articulated BVH performance to an editable R6 take"
+    )
+    capture.add_argument("folder", help="New animation folder or confirmed STORY.md folder")
+    capture.add_argument("--bvh", required=True, help="Local humanoid BVH file")
+    capture.add_argument("--first", type=int, help="First source frame, starting at 1")
+    capture.add_argument("--last", type=int, help="Last source frame, inclusive")
+    capture.add_argument("--fps", type=int, default=24, help="Delivery frames per second")
+    capture.add_argument("--map", help="Local JSON mapping anatomical names to BVH joint names")
+    capture.add_argument("--up", choices=("y", "z"), default="y")
+    capture.add_argument(
+        "--heading",
+        action="store_true",
+        help="Keep original heading instead of facing forward at the start",
+    )
+    capture.add_argument("--floor", type=float, help="Ground plane in source units")
+    capture.add_argument(
+        "--free", action="store_true", help="Disable floor inference for suspended movement"
+    )
+    capture.add_argument(
+        "--tripod", action="store_true", help="Frame the entire action with a stationary lens"
+    )
+    capture.add_argument(
+        "--yaw",
+        type=float,
+        help="Override automatic framing with camera azimuth in degrees from front toward actor right",
+    )
+    capture.add_argument("--role", help="Rig identifier")
+    capture.add_argument(
+        "--build", action="store_true", help="Continue through the normal checked build"
+    )
+    capture.add_argument("--story-text", help="Agreed or delegated action")
+    consent = capture.add_mutually_exclusive_group()
+    consent.add_argument("--agree", help="User agreement")
+    consent.add_argument("--delegated", help="Explicit user delegation")
+    if portable:
+        capture.add_argument("--name", default="MotionTake", help="Animation identifier")
+        capture.add_argument("--mode", choices=("clip", "scene", "both"), default="both")
+        run = capture.add_mutually_exclusive_group()
+        run.add_argument("--fast", action="store_true", help="Run a fast build")
+        run.add_argument("--render", action="store_true", help="Also render a full build")
+    else:
+        capture.add_argument("--cast", required=True, help="Existing clean six-block .blend cast")
     poses = commands.add_parser(
         "poses", help="Print frame-accurate numerical readings from an existing review"
     )
@@ -144,9 +187,6 @@ def register(commands, ingest, portable=False):
 
 def prepare_story(opts):
     """Accept the user's existing decision in one invocation. Never infer it from a clip."""
-    from pathlib import Path
-    import story
-
     opts.build = opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False)
     fields = (opts.marks, opts.recording, opts.source_role, opts.role, opts.out, opts.human_model)
     if (
@@ -165,10 +205,17 @@ def prepare_story(opts):
         or opts.view != "auto"
     ):
         opts.block = True
+    confirm(opts, opts.block)
+
+
+def confirm(opts, required):
+    from pathlib import Path
+    import story
+
     folder = Path(opts.folder)
     note = opts.agree if opts.agree is not None else opts.delegated
     if note is None and opts.story_text is None:
-        if opts.block:
+        if required:
             story.require(folder)
         return
     if not (opts.story_text or "").strip() or not (note or "").strip():

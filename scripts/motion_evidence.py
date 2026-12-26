@@ -221,14 +221,51 @@ def measure(info, b, guide="m11", reader=None):
     image, suggested = uv.copy(), np.full_like(uv, np.nan)
     confidence = np.full((b.count, 4), np.nan)
     support = np.full((b.count, 2), np.nan)
-    if guide == "m11":
+    recorded = {}
+    if guide == "bvh":
+        from retake import sha
+
+        capture = info["capture"]
+        if (
+            capture.get("format") != "r6-bvh-1"
+            or sha(reader) != capture["evidence_sha256"]
+            or capture["joints"] != JOINTS[:17]
+        ):
+            raise ValueError("Mismatched articulated evidence")
+        with np.load(reader, allow_pickle=False) as data:
+            world = np.full_like(raw, np.nan)
+            if data["xyz"].shape != (b.count, 17, 3) or data["rotation"].shape != (
+                b.count,
+                17,
+                3,
+                3,
+            ):
+                raise ValueError("Recorded skeleton is on a different clock")
+            world[:, :17] = data["xyz"]
+            world[~seen] = np.nan
+            recorded = dict(
+                capture_basis=data["rotation"],
+                source_seconds=data["source_seconds"],
+                source_frame=data["source_frame"],
+                contact_weight=data["contact_weight"],
+            )
+            # Express the recorded offsets in the current reference lens for the side panel.
+            hip = world[:, 0]
+            distance = np.sum((b.lens[:, :3, 3] - hip) * b.lens[:, :3, 2], axis=1)
+            scale = 2 * distance * np.tan(np.radians(0.5 * b.fov))
+            if np.any(scale <= 0.01):
+                raise ValueError("Recording crossed the camera")
+            raw = ((world - hip[:, None]) @ b.lens[:, :3, :3]) / scale[:, None, None]
+            suggested = image.copy()
+    elif guide == "m11":
         raw, image, suggested, confidence, support = infer_m11(info, b, uv, seen, reader)
     elif guide == "rtmw3d" and reader is not None:
         raw, image, suggested, confidence, support = reader(info, b, uv, seen)
         image[fixed] = uv[fixed]
     elif guide != "off":
         raise ValueError("Choose off, m11 or the optional RTMW3D reader")
-    world = lift(b, image, raw)
+    if guide != "bvh":
+        world = lift(b, image, raw)
     vel = rate(world, time, cut)
     camera_v = rate(uv, time, cut)
     measured_blocks = b.p.copy()
@@ -297,6 +334,12 @@ def measure(info, b, guide="m11", reader=None):
             "An abrupt reversal may be intentional. Inspect each interval before moving an anchor.",
         ],
     )
+    if guide == "bvh":
+        result.update(recorded)
+        details["capture"] = info["capture"]
+        details["notes"][0] = (
+            "Guide positions come from a local recording in aligned stage units. Contact and support remain estimates."
+        )
     if guide == "rtmw3d" and getattr(reader, "raw", None) is not None:
         result["raw_wholebody"] = reader.raw
         result["regions"] = reader.regions

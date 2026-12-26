@@ -37,7 +37,13 @@ def inputs(p):
     items = ["STORY.md", p.file, "observations/points.json", "observations/report.json"]
     if p.classic:
         items += ["cast.blend", "plan.json", "review.json", "observations/editable.json"]
-    opt = ["observations/marks.json", "study.json", "layout.json", "brief.md"]
+    opt = [
+        "observations/skeleton.npz",
+        "observations/marks.json",
+        "study.json",
+        "layout.json",
+        "brief.md",
+    ]
     opt.extend(f"ref/{i:04d}.jpg" for i in range(1, p.refs.n + 1))
     items.extend(s for s in opt if (p.folder / s).is_file())
     return {s: local(p.folder, s) for s in items}
@@ -83,7 +89,12 @@ def direct(opts, classic=False):
     if instruction is not None and instruction.get("source") != src:
         raise ValueError("Stale direction. Inspect the current source again.")
     reader = None
-    if opts.guide == "rtmw3d":
+    if "capture" in info:
+        if opts.guide != "off" or opts.box:
+            raise ValueError("This study already includes the original articulated capture")
+        opts.guide = "bvh"
+        reader = local(folder, "observations/skeleton.npz")
+    elif opts.guide == "rtmw3d":
         from depth_guide import Reader
 
         reader = Reader(folder, box_arg(opts.box) if opts.box else None)

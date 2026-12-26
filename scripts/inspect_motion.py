@@ -194,6 +194,7 @@ def body_check(t, r, report):
         if not onscreen[-1]:
             onscreen[-1] = any(in_frame(t, i, row[p], SIZES[p]) for p in PARTS)
         foot_z = []
+        other_floor = False
         for p, m in row.items():
             if (
                 not np.isfinite(m).all()
@@ -235,6 +236,8 @@ def body_check(t, r, report):
                     "Below the stage floor. Fix clearance or move the stage.",
                     bottom < ground - 0.075,
                 )
+            if p not in LEGS and abs(bottom - ground) <= 0.04:
+                other_floor = True
             if p in LEGS:
                 foot_z.append(bottom - ground)
                 floor_history[p].append((bottom - ground, tip(m, p), m[2, 2]))
@@ -270,12 +273,12 @@ def body_check(t, r, report):
                 f,
                 "The shoe hits the floor inside an airborne interval. Adjust the height or pose.",
             )
-        if min(foot_z) > 0.16 and not in_air and not a.stride:
+        if min(foot_z) > 0.16 and not other_floor and not in_air and not a.stride:
             report.add(
                 "support",
                 r,
                 f,
-                "Both shoes clear the floor. Check for intentional suspension or a raised surface.",
+                "All blocks clear the floor. Check the support change, intended flight or raised surface.",
                 False,
             )
         if gap(row[LEGS[0]], SIZES[LEGS[0]], row[LEGS[1]], SIZES[LEGS[1]]) < -0.22:

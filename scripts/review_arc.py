@@ -16,6 +16,18 @@ COLORS = [
 FACES = [np.flatnonzero(SIGNS[:, j] == v)[[0, 1, 3, 2]] for j in range(3) for v in (-1, 1)]
 
 
+def blocks(img, q, distance):
+    """Draw projected corners from far to near for camera and profile views."""
+    faces = [(distance[j, k].mean(), j, h) for j in range(6) for h, k in enumerate(FACES)]
+    for _, j, h in sorted(faces, reverse=True):
+        poly = q[j, FACES[h]]
+        col = tuple(
+            (np.array(COLORS[j]) * [0.67, 0.73, 0.85, 0.88, 0.68, 1.0][h]).astype(int).tolist()
+        )
+        cv2.fillConvexPoly(img, poly, col, cv2.LINE_AA)
+        cv2.polylines(img, [poly], True, (55, 48, 41), 1, cv2.LINE_AA)
+
+
 def picture(b, i, width, height, annotate=True):
     img = np.full((height, width, 3), (34, 30, 26), np.uint8)
     p = b.p[i]
@@ -30,14 +42,7 @@ def picture(b, i, width, height, annotate=True):
         return img
     q = px(q.reshape(6, 8, 2))
     distance = d.reshape(6, 8)
-    faces = [(distance[j, k].mean(), j, h) for j in range(6) for h, k in enumerate(FACES)]
-    for _, j, h in sorted(faces, reverse=True):
-        poly = q[j, FACES[h]]
-        col = tuple(
-            (np.array(COLORS[j]) * [0.67, 0.73, 0.85, 0.88, 0.68, 1.0][h]).astype(int).tolist()
-        )
-        cv2.fillConvexPoly(img, poly, col, cv2.LINE_AA)
-        cv2.polylines(img, [poly], True, (55, 48, 41), 1, cv2.LINE_AA)
+    blocks(img, q, distance)
     if not annotate:
         return img
     for j in np.flatnonzero(b.refs.seen[i]):

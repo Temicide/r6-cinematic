@@ -642,7 +642,10 @@ def sub_pose(t, r, i, u):
         if not a.stride:
             return matrices, actual_root
     if not getattr(t, "edited", False):
-        matrix, _ = a.evaluate(i + 1 + u)
+        if a.capture is None:
+            matrix, _ = a.evaluate(i + 1 + u)
+        else:
+            matrix = a.capture.at(a, i, u)
         for part in a.bridges.get(i + 1, ()):
             # Preserve the shoulder's turn and move the block in chest space
             # between the two trusted endpoints. Use the same path on export.

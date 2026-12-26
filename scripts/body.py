@@ -119,9 +119,16 @@ class Actor:
     def __init__(self, role, data, n, loop, anchors, fps=24):
         fields(
             data,
-            "at keys feet plants stride flights pins lag linear tangents cadence timing color trim style mask bridges",
+            "at keys feet plants stride flights pins lag linear tangents cadence timing color trim style mask bridges capture",
             role,
         )
+        self.capture = None
+        if "capture" in data:
+            from capture_path import ContactPath
+
+            if loop or n < 2:
+                raise ValueError("Fit a continuous capture before authoring a loop")
+            self.capture = ContactPath(data["capture"], n)
         self.role = role
         self.d = data
         self.at = vector(data.get("at", [0, 0, 0, 0]), 4, role + ".at")

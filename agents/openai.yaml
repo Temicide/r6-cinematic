@@ -3,6 +3,6 @@ interface:
   short_description: "Animate Roblox R6 in Blender and test the game export"
   icon_large: "./assets/mark.svg"
   brand_color: "#087B73"
-  default_prompt: "Use $r6-cinematic to animate my reference on R6. Reuse the agreed or delegated story, block the motion, refine poses and timing, then verify the export and playback."
+  default_prompt: "Use $r6-cinematic to animate my prompt, reference or BVH on R6. Reuse the agreed or delegated story, block the motion, refine poses and timing, then verify the export and playback."
 policy:
   allow_implicit_invocation: true

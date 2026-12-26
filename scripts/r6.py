@@ -210,6 +210,10 @@ def main():
         return story.main(sys.argv[2:])
     opts = parser().parse_args()
     environment()
+    if opts.command == "mocap":
+        from import_bvh import convert
+
+        return convert(opts)
     if opts.command == "poses":
         from pose_reader import show
 

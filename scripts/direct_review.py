@@ -7,7 +7,8 @@ import subprocess
 import cv2
 import numpy as np
 from motion_evidence import LINES
-from review_arc import picture
+from review_arc import picture, blocks
+from played_arc import HALVES, SIGNS
 
 BG = (29, 24, 21)
 WHITE = (240, 240, 236)
@@ -48,7 +49,48 @@ def draw(img, points, scale, origin, depth=None):
         cv2.circle(img, coords[idx], 3, color(idx), -1, cv2.LINE_AA)
 
 
-def compose(folder, track, a, b, i, h=314):
+def profile(track, playback):
+    """A second, true orthogonal view. Fit both skeletons with one fixed scale."""
+    world = track.arrays["guide_world"]
+    back = playback.lens[0, :3, 2].copy()
+    back[2] = 0.0
+    back /= max(1.0e-6, np.linalg.norm(back))
+    z = np.array([0.0, 0.0, 1.0])
+    basis = np.stack([back, z, np.cross(back, z)], axis=1)
+    # Follow only horizontal travel. A jump or height change must stay visible.
+    anchor = world[:, 0].copy()
+    anchor[:, 2] = 0.0
+    points = (world - anchor[:, None]) @ basis
+    p = playback.p
+    corners = (
+        (SIGNS[None] * HALVES[:, None]) @ p[:, :, :3, :3].swapaxes(2, 3)
+        + p[:, :, None, :3, 3]
+        - anchor[:, None, None]
+    ) @ basis
+    cloud = np.concatenate([points.reshape(-1, 3), corners.reshape(-1, 3)])
+    lo, hi = np.nanmin(cloud, axis=0), np.nanmax(cloud, axis=0)
+    floor = track.details["capture"]["ground"] is not None
+    if floor:
+        lo[1] = min(0.0, lo[1])
+    centre = (lo + hi)[:2] * 0.5
+    size = np.maximum(hi[:2] - lo[:2], 0.1)
+
+    def paint(img, i):
+        h, w = img.shape[:2]
+        scale = np.array([1.0, -1.0]) * 0.88 * min(w * 0.5 / size[0], h / size[1])
+        base = [w * 0.25, h * 0.5] - centre * scale
+        if floor:
+            y = round(base[1])
+            cv2.line(img, (0, y), (w - 1, y), (87, 74, 65), 1, cv2.LINE_AA)
+        cv2.line(img, (w // 2, 0), (w // 2, h - 1), (56, 46, 38), 1, cv2.LINE_AA)
+        draw(img, points[i, :, :2], scale, base, points[i, :, 2])
+        pixel = corners[i, :, :, :2] * scale + base + [w * 0.5, 0.0]
+        blocks(img, pixel.round().astype(np.int32), -corners[i, :, :, 2])
+
+    return paint
+
+
+def compose(folder, track, a, b, i, h=314, side=None):
     aspect = a.refs.aspect
     w = max(100, round(h * aspect / 2) * 2)
     if w > 1640:
@@ -74,7 +116,10 @@ def compose(folder, track, a, b, i, h=314):
     t = track.arrays
     guide = track.details["guide"]
     plane = blank()
-    if guide == "off":
+    if guide == "bvh":
+        (side or profile(track, b))(plane, i)
+        label = "Side view     /     BVH and R6"
+    elif guide == "off":
         draw(plane, t["image"][i], [h, -h], [w * 0.5, h * 0.5])
         label = "Image points"
     else:
@@ -142,9 +187,10 @@ def review(folder, out, track, a, b, frames, movie):
     if any(type(f) is not int or not 1 <= f <= a.count for f in required):
         raise ValueError("Choose review frames on the playback clock")
     process = None
+    side = profile(track, b) if track.details["guide"] == "bvh" else None
     try:
         for f in range(1, a.count + 1) if movie else sorted(required):
-            image = compose(folder, track, a, b, f - 1)
+            image = compose(folder, track, a, b, f - 1, side=side)
             if f in required:
                 if not cv2.imwrite(
                     str(out / f"f{f:04d}.jpg"), image, [cv2.IMWRITE_JPEG_QUALITY, 96]

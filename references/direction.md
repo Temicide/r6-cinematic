@@ -87,3 +87,27 @@ The live attack from the [five-clip study](human-benchmark.md) used [Shev123's C
 | Second pass with the articulated guide | 2.459 | 1.841 | 3.294 | 75/104 | 34 |
 
 Both directed exports passed 2,100 block checks each in local Studio Play, including seven times within each frame interval. The largest between-key positional discrepancy was 0.0084 stud. Both retained the same 15 pre-existing overlap samples elsewhere in the take. The animator had already seen the shot, the second pass benefited from the first and the benchmark labels had been available. This demonstrates a repair and its tradeoffs on a known example. It cannot establish a general advantage for the guide.
+
+## Does an estimated skeleton improve the edit?
+
+Try directing from the reference and the R6 replay first. Ask for depth when you have a concrete question about a hidden limb, a grip or a foreshortened reach. A second look can correct a particular pose while making only a small difference across a shot.
+
+We selected one [ASPset-510](https://github.com/anibali/aspset-510) recording for each of two held-out performers and three camera positions by a fixed hash before viewing. At 50 fps the six clips span 936 frames. One fixed crop per shot came from the supplied bounding boxes. All arms used the same crop, performer, clock, RTMW measurements, geometric solver, automatic repair, locked camera and lateral travel. No marker positions informed the edits.
+
+The directing assistant inspected reference and Blender playback, set goals for up to two ranges and 20 edited frames per clip, tried up to four plans, then froze the choices for all six clips. The assisted pass started from the same original takes and could keep the earlier choices. It also saw the RTMW3D estimate, which supplied 895 of 936 frames. The same assistant saw both passes. The second pass includes the benefit of another look.
+
+We froze those choices before opening the 3D labels for scoring. Each crop was checked against the supplied camera calibration, including the world-to-camera transform. All 15,912 joint projections fell inside the boxes with an 18-pixel margin. We projected the four R6 tips from actual Blender playback. The target was the anatomical wrist or ankle even when occluded. Errors are in percent of crop height. Arc measures the change in wrist error per frame. Jitter measures the second difference of all four tip errors. Lower is better on those columns.
+
+| Playback | Wrist | Arc | Jitter | Wrist reversals | Tips within 5% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Automatic | 2.413 | 0.662 | 0.618 | 14/555 | 2,531/3,744 |
+| Directed with the pictures and replay | 2.312 | 0.648 | 0.614 | 8/555 | 2,552/3,744 |
+| Directed with the additional 3D guide | 2.305 | 0.644 | 0.609 | 8/555 | 2,552/3,744 |
+
+A reversal requires target separation above 8% and a reduction of more than 8% of picture height in summed error when exchanging sides. Weighting clips equally gave mean wrist errors of 2.373%, 2.262% and 2.255%. Mean absolute timing error at each hand’s highest image position **increased** from 13.50 to 13.83 and 13.92 frames. The largest outlier was a repeated reach. A height maximum alone can select the wrong beat.
+
+The edits addressed arms. All three passes had 5.818% foot error, 22 ankle reversals in 673 separated frames, 1.88° projected trunk inclination error and 401 of 3,726 quarter samples with an overlap above 0.18 stud. Three clips failed the framing check and were withheld from export. All six remained in the scores. At 30 inferred stances the median horizontal extent of the R6 foot tip was 0.470 stud, with a worst case of 3.879. All passed over a brief airborne heel flick without lifting both soles. Treat these as failed movement checks even when the wrist looks good.
+
+**Reproduction details.** The recordings in order were 1e28-0008 left, 1e28-0070 mid, 1e28-0048 right, 8a59-0115 left, 8a59-0016 mid and 8a59-0118 right. We used the full clips. The corresponding crops in source pixels as x, y, width, height were (1072,852,400,572), (1844,836,1344,580), (1568,854,1166,490), (1326,930,230,442), (1840,886,314,498) and (2056,878,392,472). We treated an ankle within 0.105 m of its low reference height and moving below 0.74 m/s for five frames as likely planted. The airborne check required six frames with both ankles up over 0.135 m or both block soles over 0.17 stud. These are motion cues.
+
+On a 16 GB M4 the automatic builds took 65–139 seconds per clip. Preparing the additional guide and playback checks took 23–73 seconds per clip, excluding the animator’s time. These cases do not establish a general advantage for a specific model or R15. Only two people appear, aggregate model tests had used these performers before, the clips all have fixed cameras and we tested one estimated skeleton. The measurements and editable source stay local.

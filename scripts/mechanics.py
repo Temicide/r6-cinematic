@@ -367,7 +367,19 @@ def analyze(poses, fps, cuts=(), start=1, floor=0.0, held=None, stride=None, fre
     # Contiguous free samples give an impulse test even when no flight was declared.
     # Only test short coasts for uniform progress. A long cinematic speed ramp may
     # legitimately vary its spacing. Its shared clock is checked separately.
-    airborne = feet.min(axis=1) > 0.038
+    # A roll or hand balance can transfer weight through a different block.
+    # Find actual contact at the stage. Arm elevation alone is insufficient.
+    other = np.stack(
+        [
+            m[name][:, 2, 3] - np.abs(m[name][:, 2, :3]) @ np.asarray(size) - floor
+            for name, size in zip(
+                PARTS[:4], [(1, 0.5, 1), (0.62, 0.60, 0.56), (0.5, 0.5, 1), (0.5, 0.5, 1)]
+            )
+        ],
+        axis=1,
+    )
+    auxiliary = ((other >= -0.11) & (other <= 0.038)).any(axis=1)
+    airborne = (feet.min(axis=1) > 0.038) & ~auxiliary
     flights = []
     for a, b in spans(airborne):
         lo, hi = max(0, a - 1), min(n - 1, b + 1)
@@ -429,7 +441,13 @@ def analyze(poses, fps, cuts=(), start=1, floor=0.0, held=None, stride=None, fre
     path = weights[-1, :2] - weights[0, :2]
     distance_xy = float(np.linalg.norm(path))
     stats = dict(flights=flights, weightRange=round(float(np.ptp(heights)), 4))
-    if (stride or changes >= 2) and distance_xy > 0.65 and n >= 6:
+    if auxiliary.any():
+        stats["otherSupport"] = [[int(start + a), int(start + b)] for a, b in spans(auxiliary)]
+    # Alternating feet before and after a roll do not make the action a walk.
+    # Explicit stride checks still run even if a pose goes upside down.
+    upright = (m["torso"][:, 2, 2] > 0.36).mean() >= 0.90
+    gait = changes >= 2 and upright and not np.any(auxiliary & (support == 0))
+    if (stride or gait) and distance_xy > 0.65 and n >= 6:
         axis = path / distance_xy
         chest = m["torso"][:, :3, :3]
         wrists = tips["left_arm"] - tips["right_arm"]

@@ -1,6 +1,6 @@
 ---
 name: r6-cinematic
-description: Create, retarget, repair or review Roblox R6 animation from a prompt, video, images, storyboard or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, acting, locomotion, combat, dance, object interaction, sports, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
+description: Create, retarget, repair or review Roblox R6 animation from a prompt, video, images, storyboard, humanoid BVH mocap or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, acting, locomotion, combat, dance, object interaction, sports, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
 ---
 
 # R6 Cinematic
@@ -16,6 +16,8 @@ Under `## Story`, name the start, the actor's own left or right, the action, the
 **Study R6 first.** Honour the user's supplied brief, beats and timing. For motion, first watch an animator doing the action on R6. Use a related R6 action if needed. Let it guide silhouette, spacing, holds and how the blocks slide. Use live action second for weight, force and contact. Translate it to six parts. Record a specific frame, observation and pose choice. See [movement studies](references/movement.md).
 
 **Use the existing colour-coded rig.** Keep the six parts at native size. Use the original face colours to check roll and contact. Skip avatar creation, clothing, new meshes, textures and sets. Reuse requested game props and existing actors for the playback check.
+
+**Choose the action before the method.** Use [the movement guide](references/capture.md) for acting, travel, dance, combat, tools, partner work, jumps, crawling and floor recovery. Identify what must move, what must stay planted and when control returns. A written brief, a drawing, a clip, an existing performance and a measured skeleton each need different evidence. For an articulated humanoid BVH run `mocap` on the existing rig, then watch the recorded skeleton beside the actual R6 take. Keep purposeful holds and the actor’s own left and right. Use the [playback and posing guide](references/direction.md) to make the artistic decisions.
 
 ## 1. Choose how the animation will play
 

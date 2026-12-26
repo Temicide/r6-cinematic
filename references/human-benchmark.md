@@ -1,4 +1,4 @@
-# Human and drawn volleyball studies
+# Human and drawn motion studies
 
 The release uses measured fitting and [bounded playback repair](refinement.md). M11 and M12 remain opt-in. Recovering the correct person and the correct support phase matters more than a small improvement in the average wrist path. These studies use original six-block motion, one performer per shot. The inputs, artist rigs, private renders and third-party weights stay outside the repository.
 
@@ -87,3 +87,22 @@ The first solve took 86.5 s including ingest. The M11 solve took 90.2 s on the p
 **Follow-up on the same clips.** After reviewing the results, a new person path, wider fixed stance and caption-aware hold detector recovered 228/245 observations and 51/54 holds. The endpoint count rose to 305/415 and the live strike reached frame 24. Mean sole travel increased to 0.214 studs and overlap reached 245/965 samples. The flight was still missing. These are development observations after looking at the failure cases. They cannot replace the frozen scores.
 
 **Second development pass.** The reader checks the direction of a running approach, limits prolonged swaps and retries an implausible forearm with a second crop. The solver checks clearance at crossings and restores a missing initial arm pose within the same shot. With the numerical repair pass we measured 235/245 frames, 307/415 endpoints within tolerance, 51/54 held transitions and 0 hard errors. Mean wrist and ankle errors were 2.74% and 4.72% of picture height. We saw 2/77 likely wrist exchanges, 1/62 ankle exchanges, 1/965 samples over the gap limit and 73/965 over the overlap limit. Mean sole travel was 0.102 studs. The live attack recovered all 15 labelled air frames and landed on frame 34. Both drawn jumps still missed their airborne intervals. The live wrist briefly followed the wrong path through a crossing before impact. A clean export does not certify the performance.
+
+## Does training on more kinds of movement help?
+
+We trained a second M11 on a 50/50 mix of windows from [ASPset-510](https://github.com/anibali/aspset-510) and the [CMU Graphics Lab motion capture database](https://mocap.cs.cmu.edu/). The new material includes turns, gestures, dance, fighting and floor work. The sources contain measured human motion. The R6 directions, support labels and synthetic image errors come from the training code. Neither run contains an artist's corrected R6 performances.
+
+Both models used 30,000 training steps. The new run restored step 5,000 in a fresh private Kaggle CPU session. ASPset contributed 390 training, 60 validation and 60 test clips. CMU contributed 469, 91 and 129 respectively, with distinct performers across sets. We used the same 4,800 sampled 33-frame windows per test collection for both models. Windows can overlap. The test clips stayed local.
+
+| Unseen motion | Training data | Tip error | Depth error | Torso direction error | Support F1 | Jitter |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| CMU | Sports | 0.0653 | 0.4336 | 11.80° | 0.760 | 0.0958 |
+| CMU | Mixed | 0.0649 | 0.2956 | 7.69° | 0.763 | 0.1100 |
+| ASPset | Sports | 0.0534 | 0.2066 | 6.47° | 0.887 | 0.0790 |
+| ASPset | Mixed | 0.0575 | 0.2184 | 6.48° | 0.858 | 0.0987 |
+
+These numbers describe the temporal model in isolation. Distances use projected spine lengths. Tip error measures the wrist and ankle positions in the image. Depth uses the absolute error toward the camera. Jitter measures the second difference of the image error. Lower is better except for support F1.
+
+**Decision from Blender.** We also replayed the same five previously reviewed clips with the same detector, solver and cameras, changing only the motion guide. Before the repair pass, the solver alone placed 306 of 415 labelled tips within tolerance. The first M11 placed 305 and the mixed model placed 306. Each learned guide introduced one hard error, while the solver passed. All three preserved 51 of 54 labelled holds. The mixed model's depth gains did not justify making it the default. This playback comparison uses development clips and supplies no new blind result.
+
+The data used in this project was obtained from [mocap.cs.cmu.edu](https://mocap.cs.cmu.edu/). The database was created with funding from NSF EIA-0196217. We read the [converted BVH recordings](https://github.com/una-dinosauria/cmu-mocap/blob/09a07f54f3bbb58797325f009282d0b2048a2871/READMEFIRST.txt) locally. The repository excludes those recordings, participant data and the experimental mixed model.

@@ -2097,6 +2097,7 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath('//../../polish.blend'))
         run_luau(edited, root / "flight/game", root / "flight-check.json")
 
 
+from capture_checks import CaptureTests  # noqa: F401
 from reference_checks import ReferenceTests  # noqa: F401
 
 if __name__ == "__main__":

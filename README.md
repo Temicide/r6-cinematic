@@ -1,6 +1,6 @@
 # R6 Cinematic
 
-A local animation toolkit and [agent skill](SKILL.md) for Roblox R6. Start from a clip, a storyboard or an existing performance. Get editable poses, a camera, comparison sheets and a checked game export. The six blocks stay rigid.
+A local animation toolkit and [agent skill](SKILL.md) for Roblox R6. Start with a prompt, video, storyboard, articulated BVH or existing performance. Get editable poses, a camera, comparison sheets and a checked game export. The six blocks stay rigid.
 
 The included R6 landmark models run on CPU through OpenCV. Their training used procedurally projected boxes. The optional temporal models use [sports joint tracks and original procedural motion](references/human-benchmark.md). Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
 
@@ -28,6 +28,17 @@ python scripts/r6.py verify work/greeting --source examples/greeting.json
 ```
 
 Inspect `work/greeting/review/` for the performance, spacing, weight and camera checks. The Roblox kit is under `work/greeting/game/`. See [playing a clip or a full scene](references/playback.md).
+
+## From a motion capture recording
+
+Use a local humanoid BVH and a folder containing your agreed `STORY.md`. The [movement guide](references/capture.md) explains how to start a new folder, map joints and choose a floor or a free take.
+
+```sh
+python scripts/r6.py mocap work/turn --bvh ./turn.bvh --mode both --tripod --build
+python scripts/r6.py direct work/turn --out work/turn-review --movie
+```
+
+The review puts the moving skeleton beside the six blocks played in Blender. Check planted tips, shoulder and hip attachment, hand paths and recovery. A captured performance can contain tracking errors. Use the [frame-level review tools](references/direction.md) to inspect and adjust only the flawed passages.
 
 ## From a clip to an editable take
 
