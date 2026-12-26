@@ -123,6 +123,7 @@ def observations(plan, paths, marks, opts):
         "view",
         "views",
         "lenses",
+        "holds",
         "support",
         "actions",
         "plants",
@@ -131,6 +132,9 @@ def observations(plan, paths, marks, opts):
     if unknown:
         raise ValueError("Unknown marks fields: " + ", ".join(sorted(unknown)))
     cuts = boundary(marks, n, plan["cuts"])
+    from exposure_sheet import declarations
+
+    hold_starts = {a for a, _ in declarations(marks, n, cuts)}
     if not isinstance(marks.get("pins", []), list):
         raise ValueError("pins needs a list of frames")
     pins = {frame(f, n, "pin") for f in marks.get("pins", [])}
@@ -180,7 +184,12 @@ def observations(plan, paths, marks, opts):
     todo = set()
     if sample:
         todo = (
-            set(range(1, n + 1, opts.every)) | pins | set(cuts) | {a - 1 for a in cuts} | {n}
+            set(range(1, n + 1, opts.every))
+            | hold_starts
+            | pins
+            | set(cuts)
+            | {a - 1 for a in cuts}
+            | {n}
         ) & set(paths)
         if not plan["clip"]:
             todo = set(paths)
@@ -365,6 +374,10 @@ def solve(opts):
         if opts.source_role or opts.from_frame is not None:
             raise ValueError("--source-role and --from-frame require --recording")
         observed, rejected, cuts, pins, manual, ratios = observations(plan, paths, marks, opts)
+        from exposure_sheet import detect as detect_holds
+
+        plan["holds"] = detect_holds(plan, paths, observed, marks, cuts, pins, manual, opts.every)
+        plan["hold_camera"] = "holds" not in marks
         if plan["plants"] or plan["flights"] or opts.travel:
             support = "free"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -382,6 +395,7 @@ def solve(opts):
                 "cuts": cuts,
                 "pins": sorted(pins),
                 "panels": panels,
+                "holds": plan.get("holds", []),
                 "aspect": ratios,
                 "recording": plan.get("recording"),
             },
@@ -390,6 +404,11 @@ def solve(opts):
             write(evidence / "marks.json", marks)
         try:
             notes = coverage(observed, cuts, n, plan["fps"], pins, plan["clip"])
+            if plan.get("holds"):
+                origin = "Declared" if "holds" in marks else "Detected"
+                notes.append(
+                    f"{origin} {len(plan['holds'])} held drawings. Check the last still frame and the first frame after each release in observations/points.json."
+                )
             if plan.get("estimated_cuts"):
                 notes.append(
                     f"Possible same-set reframing cuts {plan['estimated_cuts']}. Compare both sides and override with cuts in the marks file."

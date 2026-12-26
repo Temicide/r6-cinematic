@@ -1232,6 +1232,57 @@ assert s.camera.get('r6_shot')==1
         with self.assertRaisesRegex(ValueError, "target"):
             issues(Take(data))
 
+    def test_repeated_drawings_through_export(self):
+        from benchmark import input_frames
+
+        src = self.work / "fixture"
+        input_frames(src, "greeting")
+        sheet = [(2, 3), (4, 2), (7, 1), (9, 2), (10, 4), (12, 1), (13, 2), (14, 3)]
+        pending = [((src / "ref" / f"{index:04d}.jpg").read_bytes(), n) for index, n in sheet]
+        f = 1
+        holds = []
+        for binary, n in pending:
+            if n > 1:
+                holds.append([f, f + n - 1])
+            for _ in range(n):
+                (src / "ref" / f"{f:04d}.jpg").write_bytes(binary)
+                f += 1
+        for name in ("study.json", "motion.json"):
+            data = load(src / name)
+            data["frames"] = f - 1
+            if name == "study.json":
+                data["clip"].update(frames=f - 1, end=(f - 1) / data["fps"])
+                data["cuts"] = []
+            write(src / name, data)
+        invoke(
+            self.work,
+            "block",
+            src,
+            "--view",
+            "front",
+            "--support",
+            "stand",
+            "--build" if BLENDER else "--fast",
+        )
+        work = src / "blocked"
+        self.assertEqual(load(work / "observations/points.json")["holds"], holds)
+        take, qa, _ = verify(work / "build/Recovered", work)
+        self.assertFalse(qa["issues"])
+        self.assertEqual(take.n, 18)
+        for first, last in holds:
+            for tick in range(first, last + 1):
+                self.assertTrue(take.stepped["Lead"][tick - 1])
+                for u in (0, 0.125, 0.5, 0.875):
+                    sample = take.sample(tick - 1 + u)[0]["Lead"]
+                    for name, expected in take.poses["Lead"][first - 1].items():
+                        np.testing.assert_allclose(sample[name], expected, atol=2e-6)
+        for f in (6, 13):
+            self.assertFalse(take.stepped["Lead"][f - 1])
+        if BLENDER:
+            stats = load(work / "build/Recovered/blender.json")
+            self.assertEqual(stats["betweenPoseChecks"], 17 * 18)
+            self.assertLess(stats["maxBetweenDifference"], 0.0001)
+
     def test_recover_wave_and_inversion_from_rgb(self):
         from benchmark import run
 

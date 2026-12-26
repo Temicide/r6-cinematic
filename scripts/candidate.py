@@ -53,6 +53,8 @@ def build(src, folder, plan, role, observed, rows, feet, cuts, pins, panels, mar
     movie["cadence"] = "smooth"
     movie["frames"] = plan["frames"]
     movie["actors"] = {role: dict(keys=rows, feet=feet, pins=sorted(pins))}
+    if plan.get("holds"):
+        movie["actors"][role]["timing"] = [[a, b, [b - a + 1]] for a, b in plan["holds"]]
     if plan.get("plants"):
         movie["actors"][role]["plants"] = plan["plants"]
     if plan.get("flights"):

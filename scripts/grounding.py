@@ -96,6 +96,12 @@ def turns(observed, samples, cuts, plan, pins):
                 break
         if last - first < 4:
             continue
+        if any(x < last and y > first for x, y in plan.get("holds", ())):
+            notes.append(
+                f"Skipped a guessed arc F{first}–{last} across held drawings. "
+                "Mark takeoff and landing explicitly and check the timing."
+            )
+            continue
         # A moving camera cannot tell us launch velocity. Start with
         # a parabolic arc in rig units. Report the assumption as such.
         height = round(float(np.clip(4.5 * ((last - first) / plan["fps"]) ** 2, 1.0, 6.0)), 3)

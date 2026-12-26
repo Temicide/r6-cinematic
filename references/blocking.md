@@ -71,6 +71,7 @@ Use one-based delivery ticks. The picture origin is the top left. Each point is 
 | `"cuts": [16,42]` | First frame of each new shot. Replaces guessed boundaries. Frame 1 is implicit. |
 | `"views": {"16":"right"}` | Side for the shot starting at F16. Other shots use the global view. |
 | `"panels": [1,12,24]` | One tick for each still, strictly increasing. The original video clock stays intact. |
+| `"holds": [[3,4],[8,11]]` | Keep F3 through F4 and F8 through F11 on their first drawing. The next tick releases the pose. Use `[]` for continuously sampled motion. |
 | `"pins": [8,9,10]` | Keep observed timing accents through curve reduction. Read the warning for any pin with no observation. |
 | `"actions"` | A named cue needs an observed frame. An optional `focus` checks an arm tip, leg tip or head in the played picture. Tolerance is a fraction of picture height. |
 | `"plants": [{"part":"left_leg","at":[-0.54,0],"from":1,"to":8,"yaw":0,"blend":2}]` | World print in local stage studs. Hold from F1 through F8. Use a short blend into or away from it. |
@@ -79,6 +80,12 @@ Use one-based delivery ticks. The picture origin is the top left. Each point is 
 - A marks file that contains only actions, timing or support leaves detection on. With manual poses, use `--assist` for additional detections. Use `--track` for short two-way optical flow between marked frames. Marked frames win. Protect a change of shot with a cut.
 - Give stationary feet or specific prints and flights, never both for the same interval. Keep a translating actor on a consistent world floor. Add an explicit first free pose after a grab. A named event does not establish contact.
 - Keep the number of guides small enough to edit. If a landmark is wrong, repair the source measurement. If the measurement is right, correct attachment, swing, perspective or weight in the candidate.
+
+## Preserve the source rhythm
+
+The full-rate reader compares complete frames against the first picture in each run. It keeps repeated drawings on twos, threes or a mixed clock, even with small compression differences. A moving hand, a cut or a protected cue breaks a run. A drifting camera or active background can hide a true hold. Watch through the release and compare `holds` in `observations/points.json` to the original clock.
+
+Set `holds` to provide your own exposure sheet. Each inclusive range needs a measured first drawing, stays within one shot and must leave other panels, action pins and flights intact. This replaces detection and holds the actor while the camera can keep moving. For a moving hold with subtle shifts in the chest or hand, keep the measured movement. Measure the pause at full speed and step through its last two frames, the release and the next moving drawing.
 
 ## Verify the played frames
 

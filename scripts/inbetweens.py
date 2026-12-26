@@ -74,6 +74,11 @@ def repair(data, n, fps, observations):
     fixed = set(data["feet"])
     ticks = sorted(observations)
     protect = set(data.get("pins", ()))
+    # A correction to one held exposure changes the whole drawing.
+    # Preserve its exact release as well as any explicit source accents.
+    for first, last, _ in data.get("timing", ()):
+        protect.update(range(first, min(last + 1, n) + 1))
+    protect.update(f for f in observations if observations[f].get("method") == "marks")
     for lock in data.get("plants", []):
         fixed.add(lock["part"])
     changed = set()

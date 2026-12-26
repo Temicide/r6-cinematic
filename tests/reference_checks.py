@@ -465,6 +465,56 @@ class ReferenceTests(unittest.TestCase):
         valid[2, 1] = False
         self.assertEqual(choose([1, 2, 3, 4, 5], (q, sd, peak, valid), 1.0, 24)[2], 0)
 
+    def test_exposure_reservations(self):
+        from exposure_sheet import declarations, detect, same
+        import numpy as np
+
+        img = np.full((45, 60, 3), 127, np.uint8)
+        self.assertTrue(same(img, img.copy()))
+        finger = img.copy()
+        finger[31:35, 17:23] = 145
+        self.assertFalse(same(img, finger))
+        plan = {"clip": True, "frames": 9}
+        for items in (
+            [[5, 3]],
+            [[2, 4], [4, 6]],
+            [[2, 2]],
+            [[2, 10]],
+            [[2, 6]],
+            [[1, 2.5]],
+            [[3]],
+            "2-4",
+        ):
+            with self.assertRaises(ValueError):
+                declarations({"holds": items}, 9, [1, 5])
+        marked = {"holds": [[2, 4]]}
+        for field in ("pins", "manual", "flight"):
+            inputs = (
+                plan | {"flights": [{"from": 1, "to": 6}]} if field == "flight" else plan,
+                {},
+                {2: {}},
+                marked,
+                [1],
+                {4} if field == "pins" else set(),
+                {3} if field == "manual" else set(),
+                1,
+            )
+            with self.assertRaisesRegex(ValueError, "flight"):
+                detect(*inputs)
+        self.assertEqual(detect(plan, {}, {2: {}}, marked, [1], {2}, set(), 1), [(2, 4)])
+        self.assertEqual(detect(plan, {}, {}, {"holds": []}, [1], set(), set(), 1), [])
+
+    def test_source_hold_split_by_cut_and_release(self):
+        from exposure_sheet import detect
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "still.png"
+            self.assertTrue(cv2.imwrite(str(path), np.zeros((90, 160, 3), np.uint8)))
+            frames = {f: path for f in range(1, 10)}
+            seen = {f: {} for f in frames}
+            held = detect({"clip": True, "frames": 9}, frames, seen, {}, [1, 4], {6}, {8}, 1)
+            self.assertEqual(held, [(1, 3), (4, 5), (6, 7), (8, 9)])
+
 
 if __name__ == "__main__":
     unittest.main()

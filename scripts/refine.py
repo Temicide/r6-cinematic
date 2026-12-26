@@ -115,7 +115,14 @@ def fit_shot(group, plan, first, base):
     damp = np.clip((plan["fps"] / 24) ** 4, 0.12, 60)
     smooth = spacing(t, q, weights, 3.5 * damp)
     smooth[:, 2] = spacing(t, q[:, 2], weights, 10.0 * damp)
-    keep = simplify(ticks, smooth, np.array([0.007, 0.007, 0.025]) * height, set())
+    fixed = set()
+    if plan.get("hold_camera"):
+        where = {f: i for i, f in enumerate(ticks)}
+        for a, b in plan.get("holds", []):
+            if a in where and b in where:
+                smooth[where[a] : where[b] + 1] = smooth[where[a]]
+                fixed.update((a, b, b + 1))
+    keep = simplify(ticks, smooth, np.array([0.007, 0.007, 0.025]) * height, fixed)
     return {str(first if i == 0 else ticks[i]): camera(smooth[i]) for i in keep}
 
 

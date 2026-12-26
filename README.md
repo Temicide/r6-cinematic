@@ -55,6 +55,7 @@ Inspect the source and played pictures together. A clean geometry check cannot s
 ## What it can see
 
 - **R6 video** works best on one well-framed character with distinct blocks. A second local model and a sequence of alternate crops help when sleeves or hair hide a joint. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
+- **Timing** preserves repeated drawings in full-rate video, including mixed holds and smooth moves. Check the last drawing and its release in `observations/points.json`. Use [explicit holds](references/blocking.md#preserve-the-source-rhythm) when the camera moves.
 - **Human references** can use Apple Vision on supported macOS systems with Swift, or a [local MediaPipe model](references/blocking.md#optional-human-detector) with `--human-model FILE.task`. Manual points work cross-platform. **Stills** can be timed as panels. One still cannot specify a full movement.
 - **Measured recordings** can restore the six native blocks and camera from matching transform samples. Props, ownership, sound cues and gameplay handoffs need explicit authoring.
 - **Depth, cropped hands, spinning silhouettes, camera motion and close contact** can be ambiguous. Review the overlays. The estimator is an aid for blocking and timing. It cannot certify a professional result or recover hidden action from pixels alone.

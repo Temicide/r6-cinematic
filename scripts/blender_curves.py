@@ -68,6 +68,13 @@ class Guide:
             points = {k.co.x: k for k in keys}
             for first, last, right, left in spans:
                 a, b = points[first], points[last]
+                # Blender can recompute a free outgoing handle when the
+                # incoming handle is still automatic after an exposed drawing.
+                # Freeze the unused side before assigning the measured slope.
+                if a.handle_left_type.startswith("AUTO"):
+                    a.handle_left_type = "FREE"
+                if b.handle_right_type.startswith("AUTO"):
+                    b.handle_right_type = "FREE"
                 a.interpolation = "BEZIER"
                 a.handle_right_type = b.handle_left_type = "FREE"
                 dt = (last - first) / 3

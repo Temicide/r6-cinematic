@@ -171,6 +171,7 @@ def sparse(samples, observations, pins, cuts, classic):
             for i, f in enumerate(frames[1:-1], 1):
                 if (
                     f in pins
+                    or f not in observations
                     or observations[f]["method"] == "marks"
                     or frames[i + 1] - frames[i - 1] > 4
                 ):
@@ -312,6 +313,9 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
     from refine import stabilize, calibrate, adjust_tips
 
     if plan:
+        from exposure_sheet import restrict
+
+        pins = restrict(plan, pins)
         stabilize(samples, observed, cuts, pins, plan["fps"])
     legs = {"left_leg": [-0.55, 0.0], "right_leg": [0.55, 0.0]} if stand else {}
     corrections = constrain(samples, observed, legs, classic, cuts)
@@ -336,5 +340,9 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         for row in samples.values():
             row.pop("left_clearance", None)
             row.pop("right_clearance", None)
+    if plan and plan.get("holds"):
+        from exposure_sheet import freeze
+
+        freeze(samples, plan["holds"])
     rows = sparse(samples, observed, pins, cuts, classic)
     return rows, legs, notes
