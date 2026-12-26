@@ -174,6 +174,37 @@ def issues(t):
 
 
 class Portable(unittest.TestCase):
+    def test_published_endpoint_counts(self):
+        """Reconstruct the denominators from each excerpt, including partly visible frames."""
+        import re
+
+        text = (ROOT / "references/human-benchmark.md").read_text(encoding="utf8")
+        table = text.split("| Excerpt | Frames |", 1)[1].split("\n\n", 1)[0]
+        rows = []
+        for line in table.splitlines()[2:]:
+            frames, torso, active, wrists, ankles, ends = row = [
+                int(v) for v in line.strip("|").split("|")[1:]
+            ]
+            self.assertLessEqual(active, torso)
+            self.assertLessEqual(torso, frames)
+            self.assertEqual(wrists + ankles, ends)
+            self.assertLessEqual(ends, 4 * active)
+            rows.append(row)
+        self.assertEqual(len(rows), 5)
+        n, t, a, w, f, total = [sum(col) for col in zip(*rows)]
+        for phrase in (
+            f"{n} frames.",
+            f"torso on {t} frames",
+            f"{a} frames have at least one",
+            f"{w} wrist and {f} ankle",
+            f"{total} visible endpoints",
+        ):
+            self.assertIn(phrase, text)
+        denominators = re.findall(
+            r"(?:rose to |measured [0-9]+/[0-9]+ frames, )[0-9]+/([0-9]+)", text
+        )
+        self.assertEqual(denominators, [str(total)] * 2)
+
     @unittest.skipUnless(BLENDER, "use --blender to check rollback and anchor preservation")
     def test_edits_only_the_detached_arm_and_keeps_previous_take(self):
         from retake import Project, refine

@@ -67,6 +67,60 @@ def decode(x, y, rect, wrists=None):
     return centre(named)
 
 
+def approach(rows, votes):
+    """Follow a clear profile run into a turn, even if the chin vanishes during the hit."""
+    if len(rows) < 14:
+        return
+    # A head turn alone cannot establish an approach. Require translation,
+    # several narrow shoulder/hip pairs, and movement towards the nose.
+    count = Counter(votes)
+    lead = max(6, min(18, round(0.29 * len(rows))))
+    measurements = []
+    for p, aspect in rows[:lead]:
+        if (
+            not {
+                "head",
+                "nose",
+                "neck",
+                "hip",
+                "left_shoulder",
+                "right_shoulder",
+                "left_hip",
+                "right_hip",
+            }
+            <= p.keys()
+        ):
+            continue
+        h = max(0.055, np.linalg.norm((p["neck"] - p["hip"]) * [aspect, 1]))
+
+        def delta(a, b):
+            return (p[a][0] - p[b][0]) * aspect / h
+
+        measurements.append(
+            [
+                delta("nose", "head"),
+                delta("nose", "neck"),
+                abs(delta("left_shoulder", "right_shoulder")),
+                abs(delta("left_hip", "right_hip")),
+                p["hip"][0] * aspect,
+                h,
+            ]
+        )
+    if len(measurements) < max(5, 0.72 * lead):
+        return
+    nose, chin, shoulders, hips, path, size = np.asarray(measurements).T
+    sign = 1 if np.median(nose) > 0 else -1
+    credible = (nose * sign > 0.10) & (chin * sign > 0.13) & (shoulders < 0.46) & (hips < 0.36)
+    if (
+        credible.mean() >= 0.70
+        and np.median(np.diff(path) * sign) > 0.025 * np.median(size)
+        and (path[-1] - path[0]) * sign > 1.15 * np.median(size)
+        and count[90 * sign] >= max(5, 0.2 * len(rows))
+        and count[-90 * sign] <= 0.04 * len(rows)
+    ):
+        return "right" if sign > 0 else "left"
+
+
 def facing(rows):
     """Vote within a shot. A turned head by itself does not make a profile."""
     votes = []
@@ -99,7 +153,9 @@ def facing(rows):
             return "left" if sign < 0 else "right"
     if votes:
         yaw, support = Counter(votes).most_common(1)[0]
-        if support >= len(rows) * 0.56:
+        if support <= 0.72 * len(rows) and (entry := approach(rows, votes)):
+            return entry
+        if support * 100 >= len(rows) * 56:
             return next(k for k, v in VIEW.items() if v == yaw)
     return "auto"
 
@@ -296,6 +352,10 @@ def observe(net, paths, order, camera, box, cuts=(1,)):
                 data["focus"] = [round(float(u), 6) for u in rect]
             answers[f] = data, None
         if frames:
+            from crossing_arm import verify
+
+            group = {f: answers[f][0] for f in frames if answers[f][0] is not None}
+            verify(net, paths, group, readings[frames[0]][1], predict)
             hands(
                 {f: answers[f][0] for f in frames if answers[f][0] is not None},
                 wrists,

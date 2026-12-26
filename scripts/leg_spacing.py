@@ -83,6 +83,25 @@ def offsets(blocks, data, last):
 
 def separate(samples, observed, plan, classic, cuts):
     if plan.get("plants") or plan.get("flights"):
+        if not plan.get("automatic_travel"):
+            return
+        # Do not move a plant, its fade, takeoff, flight or landing.
+        # A later free crossing can still need a separating translation.
+        blocked = set()
+        for phase in [*plan.get("plants", []), *plan.get("flights", [])]:
+            margin = max(1, phase.get("blend", 1))
+            blocked.update(range(phase["from"] - margin + 1, phase["to"] + margin))
+        seq = []
+        free = {**plan, "plants": [], "flights": []}
+        for f in sorted(samples):
+            if f in blocked or f in cuts or (seq and f != seq[-1] + 1):
+                if len(seq) >= 3:
+                    separate({i: samples[i] for i in seq}, observed, free, classic, [seq[0]])
+                seq = []
+            if f not in blocked:
+                seq.append(f)
+        if len(seq) >= 3:
+            separate({i: samples[i] for i in seq}, observed, free, classic, [seq[0]])
         return
     if not classic:
         from body import Actor

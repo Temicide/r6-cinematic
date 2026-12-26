@@ -288,9 +288,11 @@ def facts(rows):
             method=d["method"],
             detector=d.get("detector", d["method"]),
             reassigned=d.get("reassigned", []),
+            **({"identity_review": d["identity_review"]} if d.get("identity_review") else {}),
             corrected=d.get("corrected", {}),
             hint=d.get("hint", "auto"),
             crops=d.get("views", 1),
+            **({"rechecked": d["rechecked"]} if d.get("rechecked") else {}),
             **({"locator": d["locator"]} if "locator" in d else {}),
             **({"focus": d["focus"]} if "focus" in d else {}),
             inferred={k: v.round(7).tolist() for k, v in d.get("inferred", {}).items()},
@@ -489,6 +491,16 @@ def solve(opts):
             if uncertain:
                 notes.append(
                     f"Used low-confidence limb guides at {len(uncertain)} frames. Check inferred entries in observations/points.json. These cannot verify visibility or a contact."
+                )
+            disputed = [f for f in sorted(observed) if observed[f].get("identity_review")]
+            if disputed:
+                notes.append(
+                    f"Preserved sustained limb labels at {disputed}. Check identity_review against the crossing and the next step."
+                )
+            rechecked = [f for f in sorted(observed) if observed[f].get("rechecked")]
+            if rechecked:
+                notes.append(
+                    f"Two closer crops agreed on a replacement arm path at {rechecked}. Check the previous pixels under rechecked."
                 )
             resolved = [f for f in sorted(observed) if observed[f].get("reassigned")]
             if resolved:

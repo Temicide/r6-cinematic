@@ -83,6 +83,8 @@ def align(rows, readings, aspect):
     for _, _, tip in ARMS:
         recent = None
         for f, d in sorted(rows.items()):
+            if tip in d.get("rechecked", {}):
+                continue
             if recent == f - 1 or any(
                 t not in rows or tip not in rows[t]["uv"] for t in (f - 1, f, f + 1)
             ):

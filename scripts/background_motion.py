@@ -66,7 +66,7 @@ def displacement(one, two):
 
 
 def analyse(paths, rows, frames, aspect, rate):
-    # No depth boundary or distant court to trust on a heavily cropped player.
+    # No depth boundary or distant background to trust on a heavily cropped player.
     size = np.median(
         [norm((rows[f]["uv"]["neck"] - rows[f]["uv"]["hip"]) * [aspect, 1]) for f in frames]
     )

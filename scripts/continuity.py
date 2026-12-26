@@ -115,6 +115,35 @@ def choose(rows, ticks, part, aspect, fps):
     return [f for f, s in zip(ticks, reversed(states)) if s]
 
 
+def brief_swaps(rows, group, changes, part, fps):
+    """A smoother arc alone cannot overturn an entire observed step or swing."""
+    if not changes:
+        return []
+    accepted = []
+    marked = set(changes)
+    runs = []
+    run = []
+    for f in group:
+        if f in marked:
+            run.append(f)
+        elif run:
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    for run in runs:
+        # Human 2-D labels can carry a real crossing through a held drawing.
+        # Preserve a sustained assignment and expose the disputed interval.
+        if run[-1] - run[0] + 1 > max(3, round(0.20 * fps)) and all(
+            rows[f].get("method") == "2d" for f in run
+        ):
+            for f in run:
+                rows[f].setdefault("identity_review", []).append(part)
+        else:
+            accepted.extend(run)
+    return accepted
+
+
 def reconcile(rows, cuts, aspect, fps):
     """No assumptions across a hard cut, manual edit or long gap."""
     for start, end in zip(cuts, [*cuts[1:], float("inf")]):
@@ -135,5 +164,6 @@ def reconcile(rows, cuts, aspect, fps):
             if not group or all(rows[f]["method"] not in ("2d", "3d", "r6") for f in group):
                 continue
             for part in ("arm", "leg"):
-                for f in choose(rows, group, part, aspect, fps):
+                changes = choose(rows, group, part, aspect, fps)
+                for f in brief_swaps(rows, group, changes, part, fps):
                     relabel(rows[f], part)

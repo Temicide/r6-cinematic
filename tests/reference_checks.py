@@ -390,6 +390,129 @@ class ReferenceTests(unittest.TestCase):
         self.assertLess(windows[1][0] + 0.35, windows[28][0])
         self.assertIsNone(follow(None, {}, order, box, seed, detect(True)))
 
+    def test_profile_entry_before_a_turn_and_no_reverse_approach(self):
+        from wholebody import facing
+
+        def run(index, sign=1.0, reverse=False):
+            entry = index < 9
+            x = 0.5 + sign * (-1 if reverse else 1) * 0.021 * (min(index, 8) - 4)
+            span = 0.010 if entry else 0.036
+            pts = dict(
+                neck=[x, 0.45],
+                hip=[x, 0.55],
+                head=[x, 0.40],
+                left_shoulder=[x - span, 0.45],
+                right_shoulder=[x + span, 0.45],
+                left_hip=[x - span * 0.8, 0.55],
+                right_hip=[x + span * 0.8, 0.55],
+            )
+            if entry:
+                pts["nose"] = [x + sign * 0.024, 0.41]
+            return {k: np.array(p) for k, p in pts.items()}, 1.0
+
+        for sign, name in ((1, "right"), (-1, "left")):
+            self.assertEqual(facing([run(i, sign) for i in range(27)]), name)
+            self.assertEqual(facing([run(i, sign, True) for i in range(27)]), "back")
+
+    def test_sustained_crossing_needs_more_than_continuity(self):
+        from continuity import brief_swaps
+
+        rows = {f: {"method": "2d"} for f in range(1, 23)}
+        tagged = [2, 3, *range(7, 16), 20]
+        self.assertEqual(brief_swaps(rows, list(rows), tagged, "leg", 24), [2, 3, 20])
+        self.assertEqual(
+            [f for f, v in rows.items() if v.get("identity_review")], list(range(7, 16))
+        )
+        for r in rows.values():
+            r["method"] = "r6"
+        self.assertEqual(brief_swaps(rows, list(rows), tagged, "leg", 24), tagged)
+        for r in rows.values():
+            r["method"] = "2d"
+        self.assertEqual(brief_swaps(rows, list(rows), tagged, "leg", 60), tagged)
+
+    def test_reassign_an_impossible_forearm_only_with_two_agreeing_crops(self):
+        from crossing_arm import verify
+
+        def measurements():
+            group = {}
+            for f in range(1, 4):
+                uv = dict(
+                    hip=[0.50, 0.60],
+                    neck=[0.50, 0.40],
+                    right_shoulder=[0.60, 0.40],
+                    right_elbow=[0.66, 0.48],
+                    right_wrist=[0.66, 0.57],
+                )
+                if f == 2:
+                    uv.update(right_elbow=[0.50, 0.49], right_wrist=[0.69, 0.20])
+                group[f] = drawing(uv, 1.0, "back", "test", manual=False)
+            return group
+
+        def run(conflict):
+            d = measurements()
+            old = {k: v.copy() for k, v in d[2]["uv"].items()}
+
+            def predict(net, paths, order, boxes, wrists):
+                self.assertEqual(order, [2])
+                p = measurements()[1]["uv"]
+                if conflict and np.ptp(boxes[2][1::2]) > 0.5:
+                    p["right_wrist"] = np.array([0.73, 0.57])
+                wrists[2] = {"right_wrist": (p["right_wrist"], 6.5)}
+                yield 2, p, 1.0
+
+            verify(None, {}, d, 1.0, predict)
+            np.testing.assert_allclose(d[2]["uv"]["neck"], old["neck"])
+            if conflict:
+                self.assertNotIn("rechecked", d[2])
+                np.testing.assert_allclose(d[2]["uv"]["right_wrist"], old["right_wrist"])
+            else:
+                np.testing.assert_allclose(d[2]["uv"]["right_wrist"], [0.66, 0.57])
+                np.testing.assert_allclose(d[2]["rechecked"]["right_wrist"], old["right_wrist"])
+                np.testing.assert_allclose(
+                    d[2]["xyz"]["right_wrist"], [0.66, 0.0, -0.57], atol=1e-6
+                )
+
+        run(True)
+        run(False)
+
+    def test_no_interpolation_across_a_cut_with_one_hidden_sleeve(self):
+        from clearance_fit import enter
+
+        keys = {
+            1: dict(right_arm=np.array([-43.0, 0, 0]), right_elbow=np.zeros(3)),
+            2: {},
+            3: {},
+            4: dict(right_arm=np.array([95.0, 0, 0]), right_elbow=np.ones(3)),
+        }
+        observed = {i: dict(method="2d", uv={}) for i in keys}
+        enter(keys, observed, [1, 2], 24)
+        for f in (2, 3):
+            self.assertEqual(keys[f]["right_arm"][0], 95)
+            self.assertEqual(observed[f]["uv"], {})
+        self.assertEqual(keys[1]["right_arm"][0], -43)
+        del keys[2]["right_arm"]
+        observed[3]["method"] = "marks"
+        enter(keys, observed, [1, 2], 24)
+        self.assertNotIn("right_arm", keys[2])
+
+    def test_visible_hand_clearance_respects_the_camera_ray(self):
+        from clearance_fit import sleeve
+        from seating import gap, HALF
+
+        blocks = {
+            "torso": (np.array([0.0, 0.0, 3.0]), np.eye(3)),
+            "right_arm": (np.array([1.42, 0.32, 2.37]), np.eye(3)),
+            "right_leg": (np.array([0.78, -0.34, 1.0]), np.eye(3)),
+        }
+        ray = np.array([0.0, 1.0, 0.0])
+        delta = sleeve(blocks, "right_arm", ray, True, np.zeros(3))
+        self.assertLess(np.linalg.norm(delta[[0, 2]]), 0.0091)
+        p, m = blocks["right_arm"]
+        before = gap(blocks["right_leg"], HALF, (p, m))
+        after = gap(blocks["right_leg"], HALF, (p + delta, m))
+        self.assertGreater(after, before + 0.04)
+        self.assertGreater(after, -0.157)
+
     def test_profile_vote_needs_consistent_nose_and_shoulder_evidence(self):
         from wholebody import facing
 

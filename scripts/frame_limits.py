@@ -107,8 +107,8 @@ def guard(group, plan, ticks, basis, smooth, distance, fov, damp):
     # Solve the intersection of the visible head and chest bounds, in
     # camera coordinates. Do not "fix" an intentional close crop.
     silhouette(group, plan, ticks, basis, smooth, fov)
-    athlete = plan.get("fit_silhouette", False)
-    if athlete:
+    fit_body = plan.get("fit_silhouette", False)
+    if fit_body:
         cover(ticks, group, smooth, basis, plan, fov)
     stalled = {f: a for a, b in plan.get("holds", ()) for f in range(a + 1, b + 1)}
     span = 2 * math.tan(math.radians(fov / 2)) * np.array([plan["aspect"], 1.0]) * 0.486
@@ -142,7 +142,7 @@ def guard(group, plan, ticks, basis, smooth, distance, fov, damp):
         if not cells:
             bounds.append(np.array([[-np.inf] * 2, [np.inf] * 2]))
             continue
-        if athlete:
+        if fit_body:
             for part in ("right_arm", "left_arm"):
                 side = part.split("_")[0]
                 if part not in blocks or side + "_wrist" not in uv:
@@ -159,14 +159,14 @@ def guard(group, plan, ticks, basis, smooth, distance, fov, damp):
     # lens every time a shoulder rotates or an ankle is hidden.
     pull = 0.0
     if len(chest_scale) >= max(0.75 * len(ticks), 8) and not plan.get("holds"):
-        oversized = np.percentile(chest_scale, 88) / (1.51 if athlete else 1.25) - 1
+        oversized = np.percentile(chest_scale, 88) / (1.51 if fit_body else 1.25) - 1
         pull = np.clip(oversized, 0.0, 0.11) * distance
     if not np.any(excess > 0) and not pull:
         return
     # One change in distance for the entire shot. Move sideways only
     # where it is still necessary. Ease in and out around the correction.
     need = np.maximum(0, np.max(excess / span, axis=1))
-    back = min((0.012 if athlete else 0.062) * distance, 0.64 * np.percentile(need, 93))
+    back = min((0.012 if fit_body else 0.062) * distance, 0.64 * np.percentile(need, 93))
     back = max(pull, back)
     if pull:
         # Keep the centre of action at its old screen position.
@@ -192,7 +192,7 @@ def guard(group, plan, ticks, basis, smooth, distance, fov, damp):
     bounded = np.clip(np.zeros_like(low), low, high)
     z = spacing(np.array(ticks), bounded, np.ones(len(ticks)), 2.2 * damp)
     limit = 0.15 * distance * span
-    if athlete:
+    if fit_body:
         depths = np.array([eye[2] - basis[2] @ group[f]["torso"] for f, eye in zip(ticks, smooth)])
         limit = np.array([0.038, 0.034]) * 2 * math.tan(math.radians(fov / 2)) * depths[:, None]
     smooth[:, :2] += np.clip(np.clip(z, low, high), -limit, limit)

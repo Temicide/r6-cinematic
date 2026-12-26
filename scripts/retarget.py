@@ -402,6 +402,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         notes.append(
             "Matched a wide two-foot stance. Verify both outside shoe edges and the hip shift."
         )
+    if plan and plan.get("clip") and not stand and plan.get("foot_analysis"):
+        from clearance_fit import enter
+
+        enter(samples, observed, cuts, plan["fps"])
     corrections = constrain(samples, observed, legs, classic, cuts)
     if plan:
         from grounding import turns, flight_preview, adjoining_support, plant_preview
@@ -446,6 +450,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
             from arm_framing import adjust
 
             adjust(samples, observed, plan, classic)
+            if plan.get("clip") and plan.get("foot_analysis") and not stand:
+                from clearance_fit import fit
+
+                fit(samples, observed, plan, classic, cuts)
     if corrections:
         notes.append(
             "Inspect attachment offsets on "
