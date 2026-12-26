@@ -3,18 +3,17 @@
 import math
 import numpy as np
 
-from landmarks import CHAINS, projected
+from landmarks import CHAINS
 from retarget import bar, length, trunk, unit
 
 
 def lens(group, aspect, output_aspect):
     """One stable lens per shot. Never chase single-frame head jitter with the camera."""
     data = list(group.values())
-    yaw = np.median(np.unwrap(np.radians([d["angle"][0] for d in data])))
-    pitch = np.radians(np.clip(np.median([d["angle"][1] for d in data]), -65, 65))
-    right, front = projected(math.degrees(yaw))
-    back = np.cos(pitch) * front + np.array([0.0, 0.0, np.sin(pitch)])
-    up = np.cross(back, right)
+    from refine import axes
+
+    right, up, back = axes(data)
+    bank = float(np.median([d.get("bank", 0.0) for d in data]))
     span = np.median([bar(d, aspect) for d in data])
     # The observation supplies the composition, not a focal length. Approximate
     # steady perspective using the projected length of a two-stud torso.
@@ -27,9 +26,9 @@ def lens(group, aspect, output_aspect):
     height = float(np.clip(np.median(sizes) if sizes else 2 / span, 3.0, 50.0))
     u, v = np.median([d["uv"]["hip"] for d in data], axis=0)
     aim = np.array([0.0, 0.0, 1.9]) - height * ((u - 0.5) * output_aspect * right + (0.5 - v) * up)
-    fov = 36.0
+    fov = float(data[0].get("fov", 36.0))
     eye = aim + back * height / (2 * math.tan(math.radians(fov / 2)))
-    return np.round(np.r_[eye, aim, fov, 0.0], 6).tolist()
+    return np.round(np.r_[eye, aim, fov, bank], 6).tolist()
 
 
 def change(prev, now, aspect):

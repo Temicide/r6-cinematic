@@ -63,7 +63,7 @@ def trunk(data):
 
 def bend(data, part, chest, previous, classic):
     """Map two guide bones onto one translating, rigid forearm or shin."""
-    p = data["xyz"]
+    p = {**data.get("inferred", {}), **data["xyz"]}
     a, b, c = CHAINS[part]
     if a not in p or c not in p:
         return {}

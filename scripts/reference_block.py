@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -121,6 +122,7 @@ def observations(plan, paths, marks, opts):
         "cuts",
         "view",
         "views",
+        "lenses",
         "support",
         "actions",
         "plants",
@@ -144,6 +146,9 @@ def observations(plan, paths, marks, opts):
         raise ValueError("Mark a delivery frame where a source panel exists. Check panels.")
     if not isinstance(marks.get("views", {}), dict):
         raise ValueError("views needs one camera side per cut frame")
+    from view_hints import lens_hints, reorient
+
+    lenses = lens_hints(marks, cuts, n)
     sides = {frame(f, n, "view"): v for f, v in marks.get("views", {}).items()}
     view = marks.get("view", opts.view)
     if set(sides) - set(cuts) or any(q not in (*VIEW, "auto") for q in [view, *sides.values()]):
@@ -166,6 +171,11 @@ def observations(plan, paths, marks, opts):
         raise ValueError("Use --assist only with frames in --marks")
     if manual and not opts.assist and (opts.detector != "auto" or opts.every != 1):
         raise ValueError("Use --assist for detection alongside measured frames")
+    explicit_human = getattr(opts, "human_model", None)
+    if explicit_human and (opts.detector == "r6" or (manual and not opts.assist)):
+        raise ValueError(
+            "Use --human-model for human detection, with --assist if also providing marks"
+        )
     sample = not manual or opts.assist
     todo = set()
     if sample:
@@ -187,46 +197,46 @@ def observations(plan, paths, marks, opts):
         todo -= set(traced)
     if todo:
         order = sorted(todo)
-        if opts.detector in ("auto", "r6"):
-            from screen_pose import load, observe, recover_turn
+        if not explicit_human and opts.detector in ("auto", "r6"):
+            from screen_pose import load, observe_shot, quality
 
-            net = load()
-            guessed = {}
-            for f in order:
-                q, reason = observe(net, paths[f], box, camera(f))
-                if q is None:
-                    rejected[f] = reason
-                else:
-                    guessed[f] = q
-            # One tracker per shot. Alternating between a human elbow and
-            # an R6 shoulder edge injects a discontinuity in every swing.
+            nets = {"r6": load()}
             for a, b in zip(cuts, [*cuts[1:], n + 1]):
                 part = [f for f in order if a <= f < b]
-                if part:
-                    guessed.update(
-                        recover_turn(
-                            net, paths, part, guessed, box, camera(a), plan["fps"], ratios[part[0]]
-                        )
-                    )
-                good = [f for f in part if f in guessed]
-                if opts.detector == "r6" or len(good) >= 0.65 * len(part):
-                    for f in good:
-                        rows[f] = guessed[f]
+                if not part:
+                    continue
+                guessed, errors = observe_shot(
+                    nets, paths, part, box, camera(a), plan["fps"], ratios[part[0]]
+                )
+                if opts.detector == "r6" or (
+                    len(guessed) >= 0.65 * len(part) and quality(guessed, len(guessed)) >= -1.85
+                ):
+                    rows.update(guessed)
+                    rejected.update(errors)
+                    for f in guessed:
                         rejected.pop(f, None)
                     todo.difference_update(part)
         if todo and opts.detector != "r6":
             order = sorted(todo)
-            try:
-                found = capture([paths[f] for f in order])
-            except ValueError as exc:
-                if opts.detector == "human":
-                    raise
-                for f in order:
-                    rejected[f] = str(exc)
-                found = []
-            for f, data in zip(order, found):
-                data["frame"] = f
-                q, reason = detect(data, ratios[f], camera(f), box)
+            model = explicit_human or os.environ.get("R6_HUMAN_MODEL")
+            if model:
+                from human_pose import read_people
+
+                responses = read_people(model, paths, order, camera, box)
+            else:
+                responses = {}
+                try:
+                    found = capture([paths[f] for f in order])
+                except ValueError as exc:
+                    if opts.detector == "human":
+                        raise
+                    for f in order:
+                        rejected[f] = str(exc)
+                    found = []
+                for f, data in zip(order, found):
+                    data["frame"] = f
+                    responses[f] = detect(data, ratios[f], camera(f), box)
+            for f, (q, reason) in responses.items():
                 if q is None:
                     rejected[f] = reason
                 else:
@@ -240,6 +250,14 @@ def observations(plan, paths, marks, opts):
             cuts = sorted(set(cuts) | set(new))
             plan["estimated_cuts"] = new
     rows = coherent(rows, rejected, cuts, plan["fps"])
+    if plan["clip"] and rows:
+        from continuity import reconcile
+
+        reconcile(rows, cuts, float(np.median(list(ratios.values()))), plan["fps"])
+    if rows:
+        reorient(
+            rows, cuts, lenses, float(np.median(list(ratios.values()))), plan["clip"] and not manual
+        )
     return rows, rejected, cuts, pins, set(manual), ratios
 
 
@@ -247,7 +265,16 @@ def facts(rows):
     return {
         str(f): dict(
             method=d["method"],
+            detector=d.get("detector", d["method"]),
+            reassigned=d.get("reassigned", []),
+            hint=d.get("hint", "auto"),
+            crops=d.get("views", 1),
+            inferred={k: v.round(7).tolist() for k, v in d.get("inferred", {}).items()},
+            confidence=d.get("confidence", {}),
             roll=d.get("roll", 0),
+            bank=d.get("bank", 0),
+            estimated_bank=d.get("bank_estimated", False),
+            fov=d.get("fov"),
             turn=d.get("turn", False),
             angle=list(map(float, d["angle"])),
             rigid=sorted(d["rigid"]),
@@ -366,6 +393,20 @@ def solve(opts):
             if plan.get("estimated_cuts"):
                 notes.append(
                     f"Possible same-set reframing cuts {plan['estimated_cuts']}. Compare both sides and override with cuts in the marks file."
+                )
+            if any(d.get("bank_estimated") for d in observed.values()):
+                notes.append(
+                    "Estimated a bank from the silhouette and rotated crops. Inspect the horizon. Set lenses in the marks file to fix the shot angle."
+                )
+            uncertain = [f for f in sorted(observed) if observed[f].get("inferred")]
+            if uncertain:
+                notes.append(
+                    f"Used low-confidence limb guides at {len(uncertain)} frames. Check inferred entries in observations/points.json. These cannot verify visibility or a contact."
+                )
+            resolved = [f for f in sorted(observed) if observed[f].get("reassigned")]
+            if resolved:
+                notes.append(
+                    f"Reassigned sides on frames {resolved} for trajectory continuity. Confirm the arm or leg crossings on the source sheet."
                 )
             if rejected:
                 notes.append(

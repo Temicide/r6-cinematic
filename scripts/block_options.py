@@ -26,6 +26,11 @@ def register(commands, ingest, portable=False):
             help="Single R6 block rig or human performance. Auto prefers a confident R6 read.",
         )
         cmd.add_argument(
+            "--human-model",
+            metavar="FILE.task",
+            help="Use this local MediaPipe Pose Landmarker bundle for human tracking",
+        )
+        cmd.add_argument(
             "--build",
             action="store_true",
             help="Continue through playback diagnostics and a checked build",
@@ -93,7 +98,7 @@ def prepare_story(opts):
     import story
 
     opts.build = opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False)
-    fields = (opts.marks, opts.recording, opts.source_role, opts.role, opts.out)
+    fields = (opts.marks, opts.recording, opts.source_role, opts.role, opts.out, opts.human_model)
     if (
         opts.build
         or any(fields)

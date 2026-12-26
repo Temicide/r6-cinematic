@@ -75,7 +75,7 @@ for (i,url) in names.enumerated() where i % every == 0 || i == names.count-1 {
                 let points = try obs.recognizedPoints(.all)
                 var p: [String:[Double]] = [:]
                 for (label,joint) in joints {
-                    if let v = points[joint], v.confidence >= 0.35 {
+                    if let v = points[joint], v.confidence >= (explicit ? 0.12 : 0.35) {
                         p[label] = [Double(v.location.x),1.0-Double(v.location.y),Double(v.confidence)]
                     }
                 }

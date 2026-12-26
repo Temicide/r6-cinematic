@@ -320,6 +320,151 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(observe_mock.call_count, 4)
             np.testing.assert_allclose(rows[8]["uv"]["right_wrist"], [0.26, 0.4])
 
+    def test_camera_guide_rotates_space_only(self):
+        from view_hints import basis, lens_hints, reorient
+        from refine import axes
+        from observed_plan import lens
+
+        rows = {f: drawing(sketch(), 16 / 9, "front", "sample") for f in (1, 2, 3)}
+        expected = {k: v.copy() for k, v in rows[1]["uv"].items()}
+        old = rows[1]["xyz"]["right_wrist"] - rows[1]["xyz"]["hip"]
+        hint = lens_hints(
+            {"lenses": {"1": {"yaw": -27, "pitch": 31, "bank": 21, "fov": 52}}}, [1, 3], 3
+        )
+        reorient(rows, [1, 3], hint, 16 / 9, False)
+        for k, v in expected.items():
+            np.testing.assert_array_equal(v, rows[1]["uv"][k])
+        current = rows[1]["xyz"]["right_wrist"] - rows[1]["xyz"]["hip"]
+        now = axes([rows[1], rows[2]])
+        np.testing.assert_allclose(now @ current, basis(0, 0) @ old, atol=1e-8)
+        self.assertEqual(lens({1: rows[1], 2: rows[2]}, 16 / 9, 16 / 9)[-2:], [52, 21])
+        self.assertNotIn("bank", rows[3])
+        for vals in (
+            {"1": {"fov": None}},
+            {"1": {"pitch": 82}},
+            {"1": {"bank": 270}},
+            {"2": {"bank": 20}},
+            {"1": {"unknown": 0}},
+        ):
+            with self.assertRaises(ValueError):
+                lens_hints({"lenses": vals}, [1, 3], 3)
+
+    def test_temporal_reassignment_and_marked_crossing(self):
+        from continuity import reconcile
+
+        wide = sketch()
+        wide["right_leg"][1][0] = 0.33
+        wide["left_leg"][1][0] = 0.67
+        rows = {f: drawing(wide, 1, "front", "sample") for f in range(1, 8)}
+        for d in rows.values():
+            d["method"] = "3d"
+        for kind in ("xyz", "uv"):
+            p = rows[3][kind]
+            p["right_ankle"], p["left_ankle"] = p["left_ankle"], p["right_ankle"]
+        rows[5]["method"] = "marks"
+        p = rows[5]["uv"]
+        p["left_ankle"], p["right_ankle"] = p["right_ankle"], p["left_ankle"]
+        reconcile(rows, [1], 1.0, 24)
+        self.assertEqual(rows[3]["reassigned"], ["leg"])
+        self.assertNotIn("reassigned", rows[5])
+        np.testing.assert_allclose(rows[3]["uv"]["right_ankle"], [0.33, 0.84])
+        np.testing.assert_allclose(rows[5]["uv"]["right_ankle"], [0.67, 0.84])
+
+    def test_occluded_guide_never_claims_contact(self):
+        from retarget import shape
+
+        data = drawing(sketch(), 1, "front", "sample")
+        data["inferred"] = {"right_wrist": data["xyz"].pop("right_wrist")}
+        data["uv"].pop("right_wrist")
+        self.assertIn("right_arm", shape(data, {}, False, False))
+        with self.assertRaisesRegex(ValueError, "focus"):
+            compose(
+                {"frames": 1},
+                {1: data},
+                {},
+                [1],
+                set(),
+                {},
+                {"actions": {"1": {"focus": "right_arm"}}},
+            )
+
+    def test_stabilizer_respects_guide_bounds(self):
+        from refine import stabilize
+
+        rows = {
+            i: {"left_elbow": np.array([0.0, 0.0, dist])}
+            for i, dist in enumerate([1.0, 0.8, 0.0, 0.0, 0.6, 0.7], 1)
+        }
+        observe = {i: {"method": "3d"} for i in rows}
+        stabilize(rows, observe, [1], {2}, 24)
+        self.assertEqual(rows[2]["left_elbow"][2], 0.8)
+        self.assertTrue(all(0.0 <= d["left_elbow"][2] <= 1.0 for d in rows.values()))
+
+    def test_weak_hip_requires_independent_geometry(self):
+        from landmarks import confirm
+
+        person = {
+            k: [*q, 0.7]
+            for k, q in (
+                ("neck", [0.5, 0.35]),
+                ("right_shoulder", [0.38, 0.38]),
+                ("left_shoulder", [0.61, 0.38]),
+                ("left_knee", [0.54, 0.70]),
+                ("right_ankle", [0.45, 0.87]),
+            )
+        }
+        person["hip"] = [0.50, 0.55, 0.15]
+        high = {k: np.array(v[:2]) for k, v in person.items() if v[2] > 0.35}
+        screen = {k: v[:2] for k, v in person.items()}
+        confirm(person, high, 1, [0, 0, 1, 1], None)
+        self.assertNotIn("hip", high)
+        confirm(person, high, 1, [0, 0, 1, 1], {"screen": {**screen, "hip": [0.5, 0.80]}})
+        self.assertNotIn("hip", high)
+        confirm(person, high, 1, [0, 0, 1, 1], {"screen": screen})
+        np.testing.assert_allclose(high["hip"], [0.5, 0.55])
+
+    def test_human_adapter_without_package(self):
+        from types import SimpleNamespace
+        from human_pose import performer
+
+        screen = [SimpleNamespace(x=0.5, y=0.5, visibility=0, presence=0) for _ in range(33)]
+        world = [SimpleNamespace(x=0, y=0, z=0) for _ in range(33)]
+        for k, x, y in (
+            (11, 0.6, 0.28),
+            (12, 0.4, 0.28),
+            (23, 0.55, 0.52),
+            (24, 0.45, 0.52),
+            (13, 0.68, 0.41),
+            (15, 0.74, 0.54),
+            (16, 0.27, 0.47),
+        ):
+            screen[k] = SimpleNamespace(x=x, y=y, visibility=1, presence=1)
+            world[k] = SimpleNamespace(x=(x - 0.5) * 2, y=(y - 0.5) * 2, z=0.0)
+        screen[16].visibility = 0.08
+        data, why = performer(screen, world, 1, "auto", [0, 0, 1, 1])
+        self.assertIsNone(why)
+        self.assertNotIn("right_wrist", data["uv"])
+        self.assertIn("left_wrist", data["uv"])
+        self.assertAlmostEqual(data["angle"][0], 0)
+        self.assertGreater(data["xyz"]["right_shoulder"][0], 0)
+        self.assertIsNone(performer(screen, world, 1, "auto", [0, 0, 0.3, 1])[0])
+
+    def test_multiple_crops_avoid_an_isolated_identity_jump(self):
+        from pose_sequence import choose
+
+        q = np.full((5, 2, 11, 2), 0.5)
+        q[:, :, 1, 1] = 0.25
+        q[:, 0, 4, 0] = 0.32
+        q[:, 1, 4, 0] = 0.32
+        q[2, 0, 4, 0] = 0.89
+        sd = np.full(q.shape[:3], 0.04)
+        peak = np.full_like(sd, 0.24)
+        valid = np.ones((5, 2), bool)
+        path = choose([1, 2, 3, 4, 5], (q, sd, peak, valid), 1.0, 24)
+        self.assertEqual(path[2], 1)
+        valid[2, 1] = False
+        self.assertEqual(choose([1, 2, 3, 4, 5], (q, sd, peak, valid), 1.0, 24)[2], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

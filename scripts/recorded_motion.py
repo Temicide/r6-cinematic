@@ -83,6 +83,7 @@ def measure(plan, opts, marks, classic):
         )
     if (
         opts.detector != "auto"
+        or getattr(opts, "human_model", None)
         or opts.box not in ("0,0,1,1", ".02,.04,.98,.96")
         or opts.tripod
         or opts.view != "auto"

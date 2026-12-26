@@ -14,7 +14,16 @@ python training/train.py runs/base --steps 22000 --batch 48 --seed 615
 
 This draws 1,056,000 synthetic training samples including blank or distractor-only images. The script writes a state dictionary and an ONNX file in a fresh path. It checks an OpenCV forward pass before replacing each checkpoint. Only resume from a state dictionary you trust. Evaluate the generated ONNX in a disposable checkout before changing the bundled weights. The live detector reads `assets/estimator.onnx`.
 
-The optional `--varied` and `--uniform` training modes are for experiments with more difficult views and clothing. A better wrist result in one shot does not justify losing the subject on half the frames. Compare the same tests and measure skipped frames.
+## Reproduce the clothing model
+
+Continue from the base state dictionary. Both stages use the same architecture. The first expands elevation, orientation, clutter and appearance. The second favours paired sleeves, footwear, hair, foreshortened limbs, dark-on-dark clothing and coordinated swings.
+
+```sh
+python training/train.py runs/varied --resume runs/base/last.pt --steps 18000 --batch 48 --seed 716 --varied
+python training/train.py runs/uniform --resume runs/varied/last.pt --steps 22000 --batch 48 --seed 817 --uniform
+```
+
+These stages add 1,920,000 synthetic projections. The resulting ONNX file is distributed as `assets/uniform.onnx`. The base model stays available for the original block colours. A whole-shot comparison chooses the reader, then whole-pose candidates compete across the shot. Disagreement about an end cap remains visible in the evidence. The two networks share training ancestry and cannot serve as independent judges of the performance.
 
 ## Model inputs and outputs
 

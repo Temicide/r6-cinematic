@@ -2,7 +2,7 @@
 
 A local animation toolkit and [agent skill](SKILL.md) for Roblox R6. Start from a clip, a storyboard or an existing performance. Get editable poses, a camera, comparison sheets and a checked game export. The six blocks stay rigid.
 
-The included landmark model runs on CPU through OpenCV. Training used procedurally projected boxes. Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
+The included R6 landmark models run on CPU through OpenCV. Training used procedurally projected boxes. Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
 
 ## Try it
 
@@ -54,8 +54,8 @@ Inspect the source and played pictures together. A clean geometry check cannot s
 
 ## What it can see
 
-- **R6 video** works best on one well-framed character with distinct blocks. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
-- **Human references** can use Apple Vision on supported macOS systems with the Swift compiler. Manual points work cross-platform. **Stills** can be timed as panels. One still cannot specify a full movement.
+- **R6 video** works best on one well-framed character with distinct blocks. A second local model and a sequence of alternate crops help when sleeves or hair hide a joint. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
+- **Human references** can use Apple Vision on supported macOS systems with Swift, or a [local MediaPipe model](references/blocking.md#optional-human-detector) with `--human-model FILE.task`. Manual points work cross-platform. **Stills** can be timed as panels. One still cannot specify a full movement.
 - **Measured recordings** can restore the six native blocks and camera from matching transform samples. Props, ownership, sound cues and gameplay handoffs need explicit authoring.
 - **Depth, cropped hands, spinning silhouettes, camera motion and close contact** can be ambiguous. Review the overlays. The estimator is an aid for blocking and timing. It cannot certify a professional result or recover hidden action from pixels alone.
 

@@ -6,10 +6,24 @@ Read the agreed story. Watch the complete action before accepting a solve. Write
 
 1. **Matching measured recording.** If the source performance is yours and comes with the corresponding six-block transform stream, pass `--recording path/to/filmed.json --source-role A --from-frame 268`. Frame 268 becomes delivery frame 1. The file needs `first`, `last`, `fps`, `wide`, `cuts`, `cam` and `roles`. Each camera sample is a position, nine row-major orientation values and twice the tangent of half the vertical field of view. Each block supplies `at` and `turn` arrays in stage space, Z up. This route reads numbers only. Check source and delivery alignment. It carries the actor and lens. Author the prop, contact, sound and event tracks separately.
 2. **One R6 performer.** Start with `--detector r6`. The local estimator reads a colour-coded rig most reliably. Use `--view front`, `back`, `left` or `right` when you know where the camera is. Right means looking at the actor's right side. For a crowd, specify `--box .25,.03,.83,.96` in left, top, right, bottom fractions. Keep the acting hand inside. Review the entire shot for identity swaps.
-3. **Human movement study.** Use `--detector human` for a single visible performer with Apple Vision on supported macOS and Swift. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. On other platforms use measured points.
+3. **Human movement study.** Use `--detector human` for a single visible performer with Apple Vision on supported macOS and Swift. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. With a local MediaPipe bundle you can work across platforms.
 4. **Drawings, difficult views and mixed shots.** Mark the clearest extremes and breakdowns yourself. A still describes a pose. Give the action its missing approach, follow-through and recovery. For several stills provide a timing map. For an original performance use the story, an appropriate motion example and authored keys.
 
 Auto detection chooses one estimator within each shot. A human or a stylised figure can confuse an R6 detector. Examine the numbered pages before using a result. Use all frames for contact, cuts, fast motion and short holds. `--every 3` is for a first look at long footage.
+
+### Read hard shots
+
+If the first R6 pass is weak, the solver compares a second network trained on synthetic sleeves, shoes and hair. It chooses a model for the shot and tries rotated and shifted crops. A sequence fit favours continuous movement of the entire figure. Review the selected quadrant, shoulder attachment and each crossing, especially where clothing hides a joint.
+
+In `observations/points.json`, `detector` names the reader, `hint` gives the quadrant tried, `roll` is a crop rotation, and `bank` is the camera roll in degrees. Inspect `reassigned` for a change of side made by the trajectory check. Low-confidence directions under `inferred` can help continue an arc through an occlusion. They are never counted as measured endpoints or proof of a contact. A pose that looks convincing can still have the wrong free hand.
+
+When the horizon or composition reveals a different camera, set `lenses` in the marks file. For example, `{"lenses":{"1":{"yaw":-30,"pitch":34,"bank":20,"fov":42},"25":{"bank":0}}}` starts with an elevated oblique shot and levels the view at a cut on frame 25. Use any subset of these fields at each shot start. Positive pitch raises the eye. Yaw 0 faces the actor and 90 views their right side. Positive bank makes an upright line lean clockwise. FOV is vertical. A forced angle keeps the measured image points. Check the ground plane and compare adjacent shots.
+
+### Optional human detector
+
+For a human clip on supported macOS with Swift, use `--detector human` for [Vision](https://developer.apple.com/documentation/vision/detecting-human-body-poses-in-3d-with-vision). The tracker retries uncertain frames with a border and checks torso identity against independently measured joints. Two overlapping people still need a tighter region or landmark corrections.
+
+To use [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker), install `mediapipe` in the Python environment running the skill and obtain a trusted Pose Landmarker `.task` bundle separately under its terms. Use `--human-model path/to/pose_landmarker_full.task --view right` for an athlete running towards screen right. This option selects human detection directly. You can also set `R6_HUMAN_MODEL` to the local path for human shots in automatic mode. No model is downloaded at runtime. Human and R6 proportions differ. Check the planted shoe, wrist arc, takeoff and shoulder line after retargeting.
 
 ## Decisions the animator owns
 

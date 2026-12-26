@@ -108,10 +108,12 @@ def observe(net, path, box, view):
     return reading(net, image, box, view, crop(image, box))
 
 
-def reading(net, image, box, view, region, roll=0.0, fixed=None):
+def reading(net, image, box, view, region, roll=0.0, fixed=None, evidence=None):
     h, w = image.shape[:2]
     aspect = w / h
-    uv, z, sd, peak, pose = predict(net, image, region, view, roll=roll)
+    uv, z, sd, peak, pose = (
+        predict(net, image, region, view, roll=roll) if evidence is None else evidence
+    )
     back = pose[:3]
     norm = np.linalg.norm(back)
     if pose[3] < 1.35 or norm < 0.52:
@@ -133,11 +135,27 @@ def reading(net, image, box, view, region, roll=0.0, fixed=None):
         return None, "unresolved R6 torso"
     # Relative depth is in half-torso lengths. Scale the whole picture once.
     unit = spine / max(0.52, math.sqrt(max(0, 1.0 - min(0.98, float(z[1] - z[0]) ** 2))))
+    if evidence is not None:
+        # An arm or shin can span more pixels than a foreshortened trunk.
+        # Obtain a scale from all rigid lengths, bounded by the spine estimate.
+        scales = [unit, unit]
+        for a, b in ((3, 4), (5, 6), (7, 8), (9, 10)):
+            if max(sd[a], sd[b]) > spine * 0.6 or abs(z[b] - z[a]) > 0.86:
+                continue
+            scales.append(np.linalg.norm(offset[a] - offset[b]) / np.sqrt(1 - (z[b] - z[a]) ** 2))
+        unit = float(np.clip(np.median(scales), 0.72 * unit, 1.35 * unit))
     visible = {
         j
         for j, q in enumerate(uv)
         if inside(q, [0, 0, 1, 1]) and sd[j] < spine * 0.62 and peak[j] > 0.046
     }
+    if evidence is not None:
+        # A truncated sleeve that reaches the image border cannot establish
+        # the location of its hidden end cap. Keep the measured shoulder.
+        for i in (4, 6, 8, 10):
+            u, v = uv[i]
+            if min(u * aspect, (1 - u) * aspect, v, 1 - v) < 0.28 * sd[i]:
+                visible.discard(i)
     points = {k: uv[i] for i, k in enumerate(NAMES) if i in visible}
     if not {"hip", "neck"} <= points.keys():
         return None, "uncertain torso"
@@ -148,7 +166,20 @@ def reading(net, image, box, view, region, roll=0.0, fixed=None):
         for i, k in enumerate(NAMES)
         if i in visible
     }
+    inferred = {}
+    if evidence is not None:
+        for i in range(3, len(NAMES)):
+            if i in visible or peak[i] < 0.035 or sd[i] > 1.18 * unit:
+                continue
+            # An endpoint may leave the frame during a swing. Retain the low
+            # confidence direction as a guide for the animator. Keep it out of
+            # the observed pixels, visibility checks and focus events.
+            if inside(uv[i], [-0.2, -0.2, 1.2, 1.2]):
+                inferred[NAMES[i]] = (
+                    flat * offset[i, 0] + up * offset[i, 1] + eye * float(z[i] - z[0]) * unit
+                )
     return dict(
+        inferred=inferred,
         uv=points,
         xyz=xyz,
         angle=(yaw, pitch),
@@ -252,3 +283,155 @@ def recover_turn(net, paths, part, guessed, box, view, fps, aspect):
     for d in best.values():
         d["turn"] = True
     return best
+
+
+def quality(rows, count):
+    """Rank a whole shot together. Framewise switching makes two different poses flicker."""
+    if not rows:
+        return -math.inf
+    scores = [d.get("score", 0.0) for d in rows.values()]
+    return float(np.median(scores)) - 1.4 * (1 - len(rows) / count)
+
+
+def directions(rows):
+    """Retry only quadrants supported by a cluster of independent, unhinted readings."""
+    if len(rows) < 3:
+        return []
+    a = np.radians([d["angle"][0] for d in rows.values()])
+    avg = np.mean(np.exp(1j * a))
+    if abs(avg) < 0.72:
+        return []
+    yaw = np.degrees(np.angle(avg))
+    return [s for s, deg in VIEW.items() if distance(yaw, deg) < 58]
+
+
+def observe_shot(nets, paths, ticks, box, view, fps, ratio):
+    def attempt(net, which, hint):
+        rows, errors = {}, {}
+        for f in ticks:
+            d, reason = observe(net, paths[f], box, hint)
+            if d is None:
+                errors[f] = reason
+            else:
+                d["detector"] = which
+                d["hint"] = hint
+                rows[f] = d
+        return rows, errors
+
+    net = nets["r6"]
+    best, errors = attempt(net, "r6", view)
+    score = quality(best, len(ticks))
+    # Retain the base model for the calibrated, colour-coded rig. Ambiguous
+    # foreshortened or clothed figures get an independent reading.
+    if score < -1.22:
+        if "uniform" not in nets:
+            nets["uniform"] = load(MODEL.with_name("uniform.onnx"))
+        net = nets["uniform"]
+        trial, missed = attempt(net, "uniform", view)
+        rank = quality(trial, len(ticks))
+        if rank > score + 0.035 or len(trial) > len(best) and rank > score:
+            best, errors, score = trial, missed, rank
+        if (
+            view == "auto"
+            and len(trial) >= len(ticks) * 0.46
+            and quality(trial, len(trial)) > -1.88
+        ):
+            for hint in directions(trial):
+                candidate, rejected = attempt(net, "uniform", hint)
+                rank = quality(candidate, len(ticks))
+                if rank > score + 0.05:
+                    best, errors, score = candidate, rejected, rank
+    if best:
+        first = next(iter(best.values()))
+        tracker = first["detector"]
+        redo = recover_turn(nets[tracker], paths, ticks, best, box, first["hint"], fps, ratio)
+        if tracker == "uniform" and not redo:
+            best, errors = consensus(
+                nets[tracker], paths, ticks, best, errors, box, first["hint"], ratio, fps
+            )
+        for f, d in redo.items():
+            d["detector"] = tracker
+            d["hint"] = first["hint"]
+            best[f] = d
+            errors.pop(f, None)
+    return best, errors
+
+
+# Every perturbation maps back to the same, unrotated frame. No neighbouring
+# pose is substituted for an occluded wrist. Small changes in framing should
+# preserve the actor even when a hat or sleeve dominates the first reading.
+VARIANTS = (
+    (0, 0, 1, 0),
+    (0, 0, 1, 12),
+    (0, 0, 1, -12),
+    (0, 0, 1, 22),
+    (0, 0, 1, -22),
+    (-0.05, 0.02, 0.93, 0),
+    (-0.05, 0.02, 0.93, 35),
+    (-0.05, 0.02, 0.93, -35),
+    (-0.04, 0.03, 1.10, 12),
+    (-0.04, 0.03, 1.10, -12),
+    (0.02, 0.03, 0.98, 22),
+    (0.02, 0.03, 0.98, -22),
+)
+
+
+def aggregate(net, image, box, view):
+    roi = np.array(crop(image, box))
+    width, height = roi[2:] - roi[:2]
+    guesses = []
+    valid = []
+    for dx, dy, scale, roll in VARIANTS:
+        region = roi + np.tile([dx * width, dy * height], 2)
+        result = predict(net, image, region, view, scale=scale, roll=roll)
+        bearing = result[-1]
+        valid.append(
+            bearing[3] > 1.35
+            and np.linalg.norm(bearing[:3]) > 0.52
+            and (view == "auto" or distance(angles(bearing[:3])[0], VIEW[view]) <= 60)
+        )
+        guesses.append(result)
+    if not any(valid):
+        return None
+    return guesses, valid
+
+
+def consensus(net, paths, ticks, best, errors, box, view, aspect, fps):
+    from pose_sequence import choose
+
+    data = {}
+    for f in ticks:
+        image = cv2.imread(str(paths[f]))
+        value = aggregate(net, image, box, view)
+        if value is not None:
+            data[f] = value
+    if not data or len(data) < 0.8 * len(best):
+        return best, errors
+    frames = sorted(data)
+    valid = np.array([data[f][1] for f in frames])
+    arrays = [np.array([[row[i] for row in data[f][0]] for f in frames]) for i in (0, 2, 3)]
+    picks = choose(frames, (*arrays, valid), aspect, fps)
+    raw = {f: data[f][0][i] for f, i in zip(frames, picks)}
+    yaw, pitch = angles(np.median([v[-1][:3] for v in raw.values()], axis=0))
+    if view != "auto" and distance(yaw, VIEW[view]) > 60:
+        return best, errors
+    rows = {}
+    rejected = {}
+    for f in ticks:
+        if f not in raw:
+            rejected[f] = errors.get(f, "inconsistent figure across crops")
+            continue
+        image = cv2.imread(str(paths[f]))
+        value = raw[f]
+        d, reason = reading(net, image, box, view, box, fixed=(yaw, pitch), evidence=value)
+        if d is None:
+            rejected[f] = reason
+            continue
+        d.update(detector="uniform", hint=view, views=len(VARIANTS))
+        rows[f] = d
+    for f, idx in zip(frames, picks):
+        if f in rows:
+            rows[f]["roll"] = VARIANTS[idx][-1]
+    if len(rows) < len(best):
+        return best, errors
+    return rows, rejected

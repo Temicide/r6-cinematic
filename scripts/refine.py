@@ -2,16 +2,17 @@
 
 import math
 import numpy as np
-from landmarks import CHAINS, projected
+from landmarks import CHAINS
+from view_hints import basis as lens_basis
 from retarget import length, simplify, unit
 
 
 def axes(data):
     yaw = np.median(np.unwrap(np.radians([d["angle"][0] for d in data])))
     pitch = np.radians(np.clip(np.median([d["angle"][1] for d in data]), -65, 65))
-    right, front = projected(math.degrees(yaw))
-    back = np.cos(pitch) * front + np.array([0.0, 0.0, np.sin(pitch)])
-    return np.array([right, np.cross(back, right), back])
+    return lens_basis(
+        math.degrees(yaw), math.degrees(pitch), np.median([d.get("bank", 0.0) for d in data])
+    )
 
 
 def landmarks(blocks):
@@ -38,6 +39,13 @@ def align(data, basis, aspect, fov, prior):
         # A person's wrist does not have the same reach relative to their
         # shoulder as an R6 end cap. Prioritise the trunk when proportions differ.
         confidence = {"neck": 3.0, "hip": 2.6, "head": 1.7}.get(k, 1.0 if data["rigid"] else 0.32)
+        if data["method"] in ("2d", "3d"):
+            # An R6 torso is taller relative to the full figure than a human
+            # chest. Fit the delivery size to the full line of action. The
+            # ankles and head reveal the contact plane even in a side view.
+            confidence = {"head": 3.5, "neck": 2.8, "hip": 1.1}.get(
+                k, 1.65 if k.endswith("_ankle") else 0.75 if k.endswith("_wrist") else 0.28
+            )
         if "uncertainty" in data and k in data["uncertainty"]:
             confidence /= max(1.0, data["uncertainty"][k] / 0.055)
         rows.append((q[:2] + ray * q[2], ray, confidence))
@@ -49,7 +57,9 @@ def align(data, basis, aspect, fov, prior):
         centre = np.average(targets, axis=0, weights=w)
         mean = np.average(slopes, axis=0, weights=w)
         v = slopes - mean
-        reg = 0.0018 * w.sum() if data["rigid"] else 0.010 * w.sum()
+        reg = (
+            0.0018 if data["rigid"] else 0.0035 if data["method"] in ("2d", "3d") else 0.010
+        ) * w.sum()
         z = (np.sum(w[:, None] * v * (targets - centre)) + reg * prior) / (
             np.sum(w[:, None] * v * v) + reg
         )
@@ -175,6 +185,10 @@ def stabilize(samples, observed, cuts, pins, fps):
                 if np.linalg.norm(d) > 38 and np.linalg.norm(values[i + 1] - values[i - 1]) < 28:
                     weight[i] = 0.13
             new = spacing(times, values, weight, base * np.clip((fps / 24) ** 4, 0.15, 96))
+            if name.endswith(("_knee", "_elbow")):
+                # The guide is a point on one block. A temporary loss of the
+                # middle joint can drive an unrestricted spline through the end.
+                new[:, 2] = np.clip(new[:, 2], 0.0, 1.0)
             for i, f in enumerate(times):
                 if f not in fixed:
                     samples[f][name] = new[i]
@@ -209,9 +223,17 @@ def adjust_tips(samples, observed, plan):
         back = unit(eye - camera[3:6])
         right = unit(np.cross([0.0, 0.0, 1.0], back))
         up = np.cross(back, right)
+        bank = math.radians(float(camera[7]))
+        c, s = math.cos(bank), math.sin(bank)
+        right, up = c * right + s * up, -s * right + c * up
         gain = 2 * math.tan(math.radians(camera[6] / 2))
         for part, (base, _, end) in CHAINS.items():
-            if not part.endswith("_arm") or part not in samples[f] or end not in d["uv"]:
+            if (
+                not part.endswith("_arm")
+                or part not in samples[f]
+                or end not in d["uv"]
+                or base not in d["uv"]
+            ):
                 continue
             p, m = blocks[part]
 

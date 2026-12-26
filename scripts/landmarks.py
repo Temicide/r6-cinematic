@@ -39,20 +39,66 @@ def capture(files):
                 capture_output=True,
                 timeout=150,
             )
-            raw = subprocess.run(
-                [str(exe), "--files"],
-                input=json.dumps([str(p) for p in files]).encode(),
-                capture_output=True,
-                check=True,
-                timeout=max(120, 3 * len(files)),
-            )
-            samples = json.loads(raw.stdout)
+
+            def batch(selected):
+                raw = subprocess.run(
+                    [str(exe), "--files"],
+                    input=json.dumps([str(p) for p in selected]).encode(),
+                    capture_output=True,
+                    check=True,
+                    timeout=max(120, 3 * len(selected)),
+                )
+                samples = json.loads(raw.stdout)
+                if [row.get("frame") for row in samples] != list(range(1, len(selected) + 1)):
+                    raise ValueError(
+                        "Local detector returned an incomplete time range. " + fallback
+                    )
+                return samples
+
+            samples = batch(files)
+            # A narrowly cropped limb on the edge often suppresses both hips.
+            # Re-run just these uncertain pictures with a margin and map every
+            # result back into the original coordinates before checking it.
+            retry = []
+            for i, (path, sample) in enumerate(zip(files, samples)):
+                people = sample.get("people", [])
+                if len(people) > 1 or (
+                    people and all(people[0].get(k, [0, 0, 0])[2] >= 0.35 for k in ("hip", "neck"))
+                ):
+                    continue
+                image = cv2.imread(str(path))
+                if image is None:
+                    continue
+                h, w = image.shape[:2]
+                dx, dy = max(1, round(0.14 * w)), max(1, round(0.06 * h))
+                expanded = cv2.copyMakeBorder(image, dy, dy, dx, dx, cv2.BORDER_REPLICATE)
+                target = Path(temp) / f"{i:06d}.png"
+                if cv2.imwrite(str(target), expanded):
+                    retry.append((i, target, dx / w, dy / h))
+                if len(retry) >= 64 or i == len(files) - 1:
+                    padded_batch(samples, retry, batch)
+            padded_batch(samples, retry, batch)
         except (subprocess.SubprocessError, OSError, json.JSONDecodeError) as exc:
             msg = (getattr(exc, "stderr", b"") or b"").decode(errors="replace")[-240:]
             raise ValueError(f"Pose detection failed. {fallback} {msg}") from exc
-    if [row.get("frame") for row in samples] != list(range(1, len(files) + 1)):
-        raise ValueError("Local detector returned an incomplete time range. " + fallback)
     return samples
+
+
+def padded_batch(samples, retry, batch):
+    """Keep padding outside the evidence and discard temporary files as each batch finishes."""
+    if not retry:
+        return
+    readings = batch([p for _, p, _, _ in retry])
+    for (i, path, x, y), trial in zip(retry, readings):
+        path.unlink()
+        trial["frame"] = samples[i]["frame"]
+        points = [*trial.get("people", []), trial.get("depth", {}).get("screen", {})]
+        for person in points:
+            for value in person.values():
+                value[0] = value[0] * (1 + 2 * x) - x
+                value[1] = value[1] * (1 + 2 * y) - y
+        samples[i]["padded"] = trial
+    retry.clear()
 
 
 def vector(seq, lengths, label):
@@ -175,6 +221,60 @@ def inside(p, box):
 
 
 def detect(sample, aspect, view, box):
+    primary, reason = vision(sample, aspect, view, box)
+    if reason == "multiple actors in the selection" or "padded" not in sample:
+        return primary, reason
+    other, why = vision(sample["padded"], aspect, view, box)
+    if why == "multiple actors in the selection":
+        return None, why
+    if other is None:
+        return primary, reason
+    other["detector"] = "vision-margin"
+    if primary is None:
+        return other, None
+    same = max(
+        np.linalg.norm((primary["uv"][k] - other["uv"][k]) * [aspect, 1]) for k in ("neck", "hip")
+    )
+    if same > 0.13:
+        return None, "inconsistent subject after reframing"
+
+    def score(row):
+        return sum(
+            k in row["uv"] for k in ("left_wrist", "right_wrist", "left_ankle", "right_ankle")
+        ) + (0.6 if row["method"] == "3d" else 0)
+
+    return (other, None) if score(other) > score(primary) else (primary, None)
+
+
+def confirm(person, uv, aspect, box, depth):
+    """Let a weak trunk point identify an actor only with independent anatomical support."""
+    if not depth:
+        return
+    marks = {
+        k: np.array(v[:2])
+        for k, v in person.items()
+        if k in JOINTS and len(v) == 3 and v[2] >= 0.12 and inside(v, [0, 0, 1, 1])
+    }
+    centre(marks)
+    pts = depth["screen"]
+    if any(k not in marks or k not in pts for k in ("neck", "hip")) or not inside(
+        marks["hip"], box
+    ):
+        return
+
+    def gap(k):
+        return np.linalg.norm((marks[k] - pts[k]) * [aspect, 1])
+
+    span = np.linalg.norm((marks["neck"] - marks["hip"]) * [aspect, 1])
+    if span < 0.065 or max(gap("hip"), gap("neck")) > 0.48 * span:
+        return
+    if sum(k in pts and gap(k) < 0.42 * span for k in uv if k in marks) < 4:
+        return
+    for k in ("neck", "hip"):
+        uv.setdefault(k, marks[k])
+
+
+def vision(sample, aspect, view, box):
     """Select a single subject. Avoid fixing wrong identities with invented interpolations."""
     people = []
     for person in sample.get("people", []):
@@ -185,6 +285,8 @@ def detect(sample, aspect, view, box):
                 if k in JOINTS and len(v) == 3 and v[2] >= 0.35 and inside(v, [0, 0, 1, 1])
             }
         )
+        if "neck" not in uv or "hip" not in uv:
+            confirm(person, uv, aspect, box, sample.get("depth"))
         if "hip" in uv and "neck" in uv and inside(uv["hip"], box):
             people.append(uv)
     if len(people) > 1:
@@ -236,6 +338,7 @@ def detect(sample, aspect, view, box):
                     xyz={k: v for k, v in xyz.items() if k in visible},
                     rigid=set(),
                     method="3d",
+                    detector="vision",
                     angle=hint if view == "auto" else (VIEW[view], hint[1]),
                 ), None
     if people:
