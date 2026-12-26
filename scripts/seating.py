@@ -54,7 +54,14 @@ def classic_pose(row, feet):
     result = {"torso": pose(centre, t), "head": pose(centre + t[:, 2] + 0.5 * head[:, 2], head)}
     for part, (_, guide, _) in CHAINS.items():
         if part in feet:
-            result[part] = pose([*feet[part], 1], np.eye(3))
+            spec = feet[part]
+            if isinstance(spec, dict):
+                turn = spin(1, spec["out"] * (-1 if part.startswith("right") else 1))
+                block = pose(np.r_[spec["at"], 0.0] + turn[:, 2], turn)
+                block[0][2] -= sole(block)
+                result[part] = block
+            else:
+                result[part] = pose([*spec, 1], np.eye(3))
             continue
         if part not in row:
             continue

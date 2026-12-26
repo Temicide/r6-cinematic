@@ -94,10 +94,14 @@ def performer(screen, world, aspect, view, box):
     ), None
 
 
-def read_people(model, paths, order, camera, box):
+def read_people(model, paths, order, camera, box, cuts=(1,)):
     path = Path(model).expanduser()
+    if path.is_file() and path.suffix.lower() == ".onnx":
+        from wholebody import session, observe
+
+        return observe(session(path), paths, order, camera, box, cuts)
     if not path.is_file() or path.suffix.lower() != ".task":
-        raise ValueError("--human-model needs a local MediaPipe Pose Landmarker .task file")
+        raise ValueError("--human-model needs an RTMW-x .onnx, a MediaPipe .task, or vision")
     try:
         import mediapipe as mp
     except (ImportError, OSError) as exc:

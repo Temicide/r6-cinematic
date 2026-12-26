@@ -119,7 +119,7 @@ class Actor:
     def __init__(self, role, data, n, loop, anchors, fps=24):
         fields(
             data,
-            "at keys feet plants stride flights pins lag linear tangents cadence timing color trim style mask",
+            "at keys feet plants stride flights pins lag linear tangents cadence timing color trim style mask bridges",
             role,
         )
         self.role = role
@@ -139,7 +139,19 @@ class Actor:
             feet = {"left_leg": [-0.54, 0], "right_leg": [0.54, 0]}
         fields(feet, LEGS, role + ".feet")
         for p, at in feet.items():
-            self.fixed[p] = self.stage @ frame(xyz_at(at, p) + (0, 0, 1))
+            if isinstance(at, dict):
+                fields(at, "at out", p)
+                loc = xyz_at(at.get("at"), p)
+                angle = number(at.get("out", 0), p + ".out")
+                if not 0 <= angle <= 45:
+                    raise ValueError("Fixed leg spread must be between 0 and 45 degrees")
+                turn = ry(angle * (-1 if p.startswith("right") else 1))
+                # 'at' gives the sole centre in plan view and the floor elevation.
+                fixed = frame(loc + turn[:, 2], turn)
+                fixed[2, 3] += loc[2] - sole(fixed)
+                self.fixed[p] = self.stage @ fixed
+            else:
+                self.fixed[p] = self.stage @ frame(xyz_at(at, p) + (0, 0, 1))
         self.plants = []
         self.rolling = set()
         self.pins = {integer(p, "pin", high=n) for p in data.get("pins", [])}
@@ -207,6 +219,17 @@ class Actor:
                 raise ValueError("Overlapping flights")
             self.flights.append((start, end, rise))
             self.pins.update((start, start + 1, round((start + end) / 2), end - 1, end))
+        # A failed shoulder solve between two sound poses can be replaced
+        # with a single interval of local translation. Keep all rotations.
+        self.bridges = {}
+        bridges = data.get("bridges", {})
+        if not isinstance(bridges, dict):
+            raise ValueError(f"{role}: index bridges by the start frame")
+        for label, parts in bridges.items():
+            start = keyframe(label, n - 1, role)
+            if not isinstance(parts, list) or not parts or any(p not in PARTS[2:4] for p in parts):
+                raise ValueError(f"{role}: a bridge needs one or both arm names")
+            self.bridges[start] = set(parts)
         self.curves = {}
         keys = data.get("keys")
         if not isinstance(keys, dict) or not keys:
@@ -234,9 +257,9 @@ class Actor:
                         f"{role}: a stride or fixed shoe owns that leg. Use {name} on a free leg"
                     )
                 if name.endswith("_clearance"):
-                    if self.stride or self.flights or name.split("_")[0] + "_leg" in self.fixed:
+                    if self.stride or name.split("_")[0] + "_leg" in self.fixed:
                         raise ValueError(
-                            f"{role}: set {name} only on a freely swinging leg outside stride or flight control"
+                            f"{role}: set {name} only on a freely swinging leg outside stride control"
                         )
                     if number(value, name) < 0:
                         raise ValueError("Sole clearance is a minimum height above the stage")
@@ -355,7 +378,9 @@ class Actor:
                 m[:3, 3] += facing @ d[p + "_shift"]
             if leg:
                 key = p.split("_")[0] + "_clearance"
-                if key in d:
+                # A grounded minimum ends at lift-off. During flight the
+                # centre-of-mass correction moves the whole figure together.
+                if key in d and not any(a < tick < b for a, b, _ in self.flights):
                     m[2, 3] += max(0.0, self.at[2] + d[key] - sole(m))
                 for target, a, b, held, fade in self.plants:
                     if target != p or (w := weight(tick, a, b, fade)) <= 0:
@@ -366,7 +391,7 @@ class Actor:
 
                         locked = tilted(locked, hip)
                     m = mix(m, locked, w)
-                    if w < 1 and (p, a) in self.rolling:
+                    if w < 1 and ((p, a) in self.rolling or key in d):
                         m[2, 3] += max(0.0, self.at[2] - sole(m))
             blocks[p] = m
         return blocks, origin

@@ -1,0 +1,304 @@
+"""Optional, local RTMW-x reader for a single subject. The session sees only a padded crop."""
+
+from collections import Counter
+import math
+
+import cv2
+import numpy as np
+
+from landmarks import VIEW, centre, drawing, guess_view, inside
+
+# COCO WholeBody begins with the conventional 17 body joints, in actor order.
+NAMES = (
+    "nose left_eye right_eye left_ear right_ear left_shoulder right_shoulder "
+    "left_elbow right_elbow left_wrist right_wrist left_hip right_hip "
+    "left_knee right_knee left_ankle right_ankle"
+).split()
+GRID = np.array([288, 384], np.float32)
+
+
+def patch(image, box):
+    """Map a normalized full-frame rectangle to the model grid without changing proportions."""
+    h, w = image.shape[:2]
+    pixels = np.array([w, h], np.float32)
+    lo, hi = np.asarray(box, np.float32).reshape(2, 2) * pixels
+    origin = (lo + hi) * 0.5
+    extent = GRID * np.max((hi - lo) * 1.25 / GRID)
+    zoom = float(GRID[0] / extent[0])
+    m = np.column_stack((np.eye(2) * zoom, GRID * 0.5 - zoom * origin.astype(float)))
+    tile = cv2.warpAffine(image, m, (288, 384))
+    # This particular FP16 export takes floating-point normalized BGR in NCHW order.
+    channels = (tile - [123.675, 116.28, 103.53]) / [58.395, 57.12, 57.375]
+    return np.ascontiguousarray(channels.transpose(2, 0, 1), np.float32), (origin, extent, pixels)
+
+
+def decode(x, y, rect, wrists=None):
+    """Read raw SimCC maxima. A sharp peak on just one axis is insufficient."""
+    if x.shape != (133, 576) or y.shape != (133, 768):
+        raise ValueError("Expected RTMW-x with 133 whole-body points and 2x SimCC bins")
+    if not (np.isfinite(x).all() and np.isfinite(y).all()):
+        raise ValueError("Nonfinite RTMW predictions")
+    origin, extent, pixels = rect
+    indices = np.column_stack((x.argmax(1), y.argmax(1))).astype(np.float32)
+    uv = (indices / (GRID * 2) * extent + origin - 0.5 * extent) / pixels
+    peaks = np.stack([x.max(1), y.max(1)])
+    strength = np.where(peaks.min(0) > 0, peaks.mean(0), 0)
+    if wrists is not None:
+        for key, point, q in zip(NAMES, uv, strength):
+            if key.endswith("wrist") and q > 3.9 and inside(point, (0, 0, 1, 1)):
+                # Median of the 20 finger points in the COCO WholeBody order.
+                # A second region corroborates the direction. It is never used as a wrist.
+                fingers = slice(113, 133) if key == "right_wrist" else slice(92, 112)
+                wrists[key] = (
+                    point.astype(float),
+                    float(q),
+                    np.median(uv[fingers], axis=0),
+                    float(np.median(strength[fingers])),
+                )
+    named = {
+        k: v.astype(float)
+        for k, v, q in zip(NAMES, uv, strength)
+        if q > 5.5 and inside(v, (0, 0, 1, 1)) and not k.endswith(("ear", "eye"))
+    }
+    if min(strength[3:5]) > 5.5:
+        mid = uv[3:5].mean(axis=0)
+        if inside(mid, (0, 0, 1, 1)):
+            named["head"] = mid.astype(float)
+    return centre(named)
+
+
+def facing(rows):
+    """Vote within a shot. A turned head by itself does not make a profile."""
+    votes = []
+    skew = []
+    for uv, aspect in rows:
+        if (view := guess_view(uv, aspect)) is not None:
+            votes.append(view)
+        if not {"nose", "head", "left_shoulder", "right_shoulder"} <= uv.keys():
+            continue
+        size = np.linalg.norm((uv["neck"] - uv["hip"]) * [aspect, 1])
+        skew.append(
+            [(uv["nose"][0] - uv[q][0]) * aspect / size for q in ("head", "neck")]
+            + [abs(uv["left_shoulder"][0] - uv["right_shoulder"][0]) * aspect / size]
+        )
+    if len(skew) >= max(4, len(rows) * 0.50):
+        profile, lean, width = np.median(skew, axis=0)
+        if abs(profile) > 0.122 and abs(lean) > 0.18 and profile * lean > 0 and width < 0.55:
+            return "left" if profile < 0 else "right"
+        # The arm can hide the chin while the player turns through a strike.
+        # Require several agreeing side views and no sustained opposite turn.
+        sign = 1 if profile > 0 else -1
+        count = Counter(votes)
+        if (
+            width < 0.48
+            and lean * sign > 0.09
+            and np.percentile(np.asarray(skew)[:, 0] * sign, 25) > 0.105
+            and count[90 * sign] >= max(5, 0.40 * len(rows))
+            and count[-90 * sign] <= 0.06 * len(rows)
+        ):
+            return "left" if sign < 0 else "right"
+    if votes:
+        yaw, support = Counter(votes).most_common(1)[0]
+        if support >= len(rows) * 0.56:
+            return next(k for k, v in VIEW.items() if v == yaw)
+    return "auto"
+
+
+def session(path):
+    try:
+        import onnxruntime as ort
+    except (ImportError, OSError) as exc:
+        raise ValueError(
+            "Install onnxruntime in the selected Python to read an RTMW-x .onnx file"
+        ) from exc
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 4
+    options.inter_op_num_threads = 1
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
+    try:
+        net = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise ValueError(f"Cannot open local RTMW-x weights. {exc}") from exc
+    inputs = net.get_inputs()
+    outputs = net.get_outputs()
+    if (
+        len(inputs) != 1
+        or inputs[0].type != "tensor(float)"
+        or inputs[0].shape[1:] != [3, 384, 288]
+        or len(outputs) != 2
+        or [q.shape[-1] for q in outputs] != [576, 768]
+    ):
+        raise ValueError("Use the 384x288 RTMW-x SimCC model with float32 input and two outputs")
+    return net
+
+
+def predict(net, paths, order, box, wrists=None):
+    inp = net.get_inputs()[0]
+    batch = inp.shape[0] if isinstance(inp.shape[0], int) else 2
+    if batch not in (1, 2):
+        raise ValueError("Use an RTMW-x export with a variable batch or batch size 1 or 2")
+    for i in range(0, len(order), batch):
+        group = order[i : i + batch]
+        images = []
+        frames = []
+        for f in group:
+            image = cv2.imread(str(paths[f]))
+            if image is None:
+                raise ValueError(f"Cannot open study frame {f}")
+            data, frame = patch(image, box[f] if isinstance(box, dict) else box)
+            images.append(data)
+            frames.append(frame)
+        while len(images) < batch:
+            images.append(images[-1])
+        try:
+            x, y = net.run(None, {inp.name: np.stack(images)})
+        except Exception as exc:
+            raise ValueError(f"RTMW-x inference failed at frame {group[0]}. {exc}") from exc
+        if len(x) != batch or len(y) != batch:
+            raise ValueError("Incomplete RTMW-x batch")
+        for f, a, b, frame in zip(group, x, y, frames):
+            w, h = frame[2]
+            yield (
+                f,
+                decode(a, b, frame, None if wrists is None else wrists.setdefault(f, {})),
+                float(w / h),
+            )
+
+
+def subject_window(rows, frames):
+    """Retain the same performer when an uncropped wide shot misses most torsos."""
+    keys = [f for f in frames if f in rows]
+    if len(keys) < max(4, len(frames) * 0.12) or len(keys) > 0.80 * len(frames):
+        return None
+    aspect = rows[keys[0]][1]
+    scale = np.array([aspect, 1.0])
+    hip = np.array([rows[f][0]["hip"] for f in keys]) * scale
+    neck = np.array([rows[f][0]["neck"] for f in keys]) * scale
+    heights = np.linalg.norm(hip - neck, axis=1)
+    length = np.median(heights)
+    if not 0.055 <= length <= 0.143 or np.ptp(heights) > 0.82 * length:
+        return None
+    # Require one connected subject track. Two distinct players entering
+    # the camera in succession are insufficient evidence for a new crop.
+    span = np.linalg.norm(np.diff(hip, axis=0), axis=1)
+    if (span > length * np.minimum(1.6, 0.52 * np.diff(keys))).any():
+        return None
+    if (np.ptp(hip, axis=0) > length * 2.6).any():
+        return None
+    center = np.median(hip, axis=0)
+    half = length * np.array([2.25, 3.00])
+    half = np.minimum(half, scale / 2)
+    center = np.clip(center, half, scale - half)
+    if np.allclose(2 * half, scale):
+        return None
+    return np.r_[(center - half) / scale, (center + half) / scale].clip(0, 1).tolist()
+
+
+def recover(net, paths, order, box, rows):
+    if tuple(box) != (0, 0, 1, 1):
+        return None
+    window = subject_window(rows, order)
+    if window is None:
+        return None
+    trial = {}
+    weak = {}
+    for f, uv, aspect in predict(net, paths, order, window, weak):
+        if not {"hip", "neck"} <= uv.keys() or not inside(uv["hip"], window):
+            continue
+        if np.linalg.norm((uv["neck"] - uv["hip"]) * [aspect, 1]) < 0.055:
+            continue
+        trial[f] = (uv, aspect)
+    if len(trial) < max(0.82 * len(order), sum(f in rows for f in order) + 0.12 * len(order)):
+        return None
+    known = [f for f in trial if f in rows]
+    if len(known) < 0.75 * sum(f in rows for f in order):
+        return None
+    error = [
+        np.linalg.norm((rows[f][0]["hip"] - trial[f][0]["hip"]) * [rows[f][1], 1]) for f in known
+    ]
+    if np.quantile(error, 0.90) > 0.05:
+        return None
+    # A recrop should restore a continuous track, without filling holes with a bystander.
+    last = None
+    for f, (uv, aspect) in trial.items():
+        if last is not None:
+            a, u = last
+            if np.linalg.norm((uv["hip"] - u) * [aspect, 1]) > min(0.15, 0.067 * (f - a)):
+                return None
+        last = (f, uv["hip"])
+    return window, trial, weak
+
+
+def observe(net, paths, order, camera, box, cuts=(1,)):
+    from hidden_wrist import recover as hands
+    from body_window import follow
+
+    locator = None
+    answers = {}
+    wrists = {}
+    readings = {}
+    for f, uv, aspect in predict(net, paths, order, box, wrists):
+        if not {"hip", "neck"} <= uv.keys() or not inside(uv["hip"], box):
+            answers[f] = None, "no full human torso inside --box"
+        elif np.linalg.norm((uv["neck"] - uv["hip"]) * [aspect, 1]) < 0.055:
+            answers[f] = None, "human torso too small or foreshortened"
+        else:
+            readings[f] = (uv, aspect)
+    for start, end in zip(cuts, [*cuts[1:], math.inf]):
+        subset = [f for f in order if start <= f < end]
+        recovery = follow(net, paths, subset, box, readings, predict)
+        if recovery is None:
+            recovery = recover(net, paths, subset, box, readings)
+        by_person = False
+        if (
+            not recovery
+            and len(subset) >= 6
+            and sum(f in readings for f in subset) < 0.87 * len(subset)
+        ):
+            from install_rtmw import available, PEOPLE
+            from person_path import People, follow as track
+
+            if locator is None:
+                weight = available(PEOPLE)
+                locator = People(weight) if weight else False
+            if locator:
+                recovery = track(net, paths, subset, box, readings, predict, locator)
+                by_person = bool(recovery)
+        if recovery:
+            window, found, revised = recovery
+            wrists.update({f: revised[f] for f in found})
+            if isinstance(window, dict):
+                # Drop unresolved ends of the wide path instead of splicing in a bystander.
+                for f in subset:
+                    if f not in found:
+                        readings.pop(f, None)
+                        answers[f] = (None, "uncertain person in a moving crop")
+            readings.update(found)
+        frames = [f for f in subset if f in readings]
+        side = facing([readings[f] for f in frames])
+        for f in frames:
+            uv, aspect = readings[f]
+            view = camera(f)
+            if view == "auto":
+                view = side
+            if view == "auto" and guess_view(uv, aspect) is None:
+                answers[f] = None, "ambiguous camera side, use --view"
+                continue
+            data = drawing(
+                {k: v.tolist() for k, v in uv.items()}, aspect, view, f"F{f}", manual=False
+            )
+            data["detector"] = "rtmw"
+            if recovery and f in found:
+                data["views"] = 2
+                if by_person:
+                    data["locator"] = "yolox-s"
+                rect = window[f] if isinstance(window, dict) else window
+                data["focus"] = [round(float(u), 6) for u in rect]
+            answers[f] = data, None
+        if frames:
+            hands(
+                {f: answers[f][0] for f in frames if answers[f][0] is not None},
+                wrists,
+                readings[frames[0]][1],
+            )
+    return answers

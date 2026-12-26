@@ -460,7 +460,20 @@ def reframes(rows, cuts, ratio):
         span = np.linalg.norm(step)
         if span < 0.095:
             continue
-        neighbours = np.array([deltas[f - 1], deltas[f + 1]])
+
+        def adjacent(direction):
+            # On twos and threes the immediate neighbours can both be
+            # holds. Compare the movement to the previous and next new
+            # drawings, without looking across a cut or a missing sample.
+            i = f + direction
+            if rows[f]["method"] in ("2d", "3d"):
+                for _ in range(2):
+                    if np.linalg.norm(deltas[i]) > 0.008 or i + direction not in deltas:
+                        break
+                    i += direction
+            return deltas[i]
+
+        neighbours = np.array([adjacent(-1), adjacent(1)])
         if span < 3.8 * np.max(np.linalg.norm(neighbours, axis=1)):
             # The actor may carry momentum across an edit. Test for
             # a sudden reframe on the other axis, corroborated by a

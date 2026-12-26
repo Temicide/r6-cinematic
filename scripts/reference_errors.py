@@ -69,6 +69,16 @@ def assess(measurement, aspect, evaluated):
     frames = {}
     results = {}
     cuts = set(measurement["cuts"])
+    # Compare in the original source coordinates, including any centred
+    # scale used to fit a tall or wide clip into the output camera.
+    canvas = np.asarray(measurement.get("canvas", [1.0, 1.0]), float)
+    if (
+        canvas.shape != (2,)
+        or not np.isfinite(canvas).all()
+        or not ((0 < canvas) & (canvas <= 1)).all()
+    ):
+        raise ValueError("Invalid framing scale in the observations")
+    aspect *= canvas[0] / canvas[1]
     for tick, d in sorted(measurement["frames"].items(), key=lambda p: int(p[0])):
         f = int(tick)
         got = evaluated(role, f)
@@ -85,7 +95,7 @@ def assess(measurement, aspect, evaluated):
             p = points[k] = dict(target=target.tolist(), actual=None, error=None)
             if k not in got:
                 continue
-            uv = got[k]
+            uv = 0.5 + (np.asarray(got[k]) - 0.5) / canvas
             gap = (uv - target) * [aspect, 1.0]
             p.update(actual=uv.round(6).tolist(), error=round(float(np.linalg.norm(gap)), 6))
             prev = frames.get(f - 1, {}).get("points", {}).get(k)

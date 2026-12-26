@@ -86,6 +86,23 @@ def detect(plan, paths, rows, marks, cuts, pins, manual, every):
         first, trial = (f, current) if current is not None else (None, None)
     if first is not None and first < count:
         runs.append((first, count))
+    if (
+        count >= 6
+        and plan.get("fps", 24) <= 36
+        and not manual
+        and not spans
+        and not plan.get("plants")
+        and not plan.get("tripod")
+        and any(d.get("method") in ("2d", "3d") for d in rows.values())
+    ):
+        from drawing_clock import repeated, merge_runs
+
+        exact = {f for a, b in runs for f in range(a + 1, b + 1)}
+        added = repeated(paths, rows, fixed, exact, thumbnail)
+        if added:
+            plan["pan_holds"] = [a for a, b, pan in added if pan]
+            runs = sorted(runs + [(a, b) for a, b, pan in added])
+        runs = merge_runs(runs, paths, rows, fixed, set(plan.get("pan_holds", [])), thumbnail)
     return runs
 
 

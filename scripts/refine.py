@@ -116,9 +116,38 @@ def fit_shot(group, plan, first, base):
     smooth = spacing(t, q, weights, 3.5 * damp)
     smooth[:, 2] = spacing(t, q[:, 2], weights, 10.0 * damp)
     fixed = set()
+    if plan.get("pan_holds") or len(plan.get("holds", ())) >= 3:
+        # Keep the chest on the drawn arc during a fast pan. Off-screen
+        # extremities can pull a full-body fit out of the framing. Use
+        # only the excess over a small tolerance to avoid following noise.
+        stuck = {f: a for a, b in plan.get("holds", ()) for f in range(a + 1, b + 1)}
+        for i, f in enumerate(ticks):
+            d = group[f]
+            if d["method"] not in ("2d", "3d"):
+                continue
+            torso = group.get(stuck.get(f, f), d)["torso"]
+            plane = 2 * math.tan(math.radians(base[6] / 2)) * (smooth[i, 2] - basis[2] @ torso)
+            if plane <= 0:
+                continue
+            u, v = 0.5 * (d["uv"]["hip"] + d["uv"]["neck"])
+            delta = (
+                basis[:2] @ torso
+                - plane * np.array([(u - 0.5) * plan["aspect"], 0.5 - v])
+                - smooth[i, :2]
+            )
+            scale = length(delta) / plane
+            if scale > 0.036:
+                smooth[i, :2] += delta * (1 - 0.036 / scale)
+                fixed.add(f)
+    from frame_limits import guard
+
+    guard(group, plan, ticks, basis, smooth, distance, base[6], damp)
     if plan.get("hold_camera"):
         where = {f: i for i, f in enumerate(ticks)}
         for a, b in plan.get("holds", []):
+            if a in plan.get("pan_holds", ()):
+                fixed.update((a, b, b + 1))
+                continue
             if a in where and b in where:
                 smooth[where[a] : where[b] + 1] = smooth[where[a]]
                 fixed.update((a, b, b + 1))

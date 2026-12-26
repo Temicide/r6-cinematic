@@ -27,13 +27,33 @@ def register(commands, ingest, portable=False):
         )
         cmd.add_argument(
             "--human-model",
-            metavar="FILE.task",
-            help="Use this local MediaPipe Pose Landmarker bundle for human tracking",
+            metavar="MODEL",
+            help="Use local RTMW-x .onnx, MediaPipe .task or vision for one human",
         )
         cmd.add_argument(
             "--build",
             action="store_true",
             help="Continue through playback diagnostics and a checked build",
+        )
+        cmd.add_argument(
+            "--retarget",
+            choices=("solver", "m11"),
+            default="solver",
+            help="Use the measured solver or add experimental M11 temporal guides for human video",
+        )
+        cmd.add_argument(
+            "--refinement",
+            choices=("auto", "off", "agent", "m12", "both"),
+            default="auto",
+            help="Compare local edits in Blender. Auto checks human video during a full build.",
+        )
+        cmd.add_argument(
+            "--rounds",
+            type=int,
+            default=6,
+            choices=range(1, 25),
+            metavar="N",
+            help="Maximum playback proposals per method, from 1 to 24",
         )
         if portable:
             output = cmd.add_mutually_exclusive_group()
@@ -103,6 +123,8 @@ def prepare_story(opts):
         opts.build
         or any(fields)
         or opts.track
+        or opts.refinement != "auto"
+        or opts.retarget != "solver"
         or opts.assist
         or opts.travel
         or opts.tripod

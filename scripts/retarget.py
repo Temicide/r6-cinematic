@@ -28,7 +28,7 @@ def close_angle(value, previous):
     return previous + ((value - previous + 180) % 360 - 180)
 
 
-def angles(direction, sign, previous=None):
+def angles(direction, sign, previous=None, flat=False):
     """Choose a continuous swing/spread representation even through a sideways extension."""
     x, y, z = unit(direction)
     old = np.zeros(2) if previous is None else previous
@@ -36,6 +36,11 @@ def angles(direction, sign, previous=None):
     out = math.degrees(math.asin(np.clip(x * sign, -1, 1)))
     # A bent arm can cross the lateral pole without rolling 180 degrees around itself.
     choices = [np.array([swing, out]), np.array([swing + 180, 180 - out])]
+    if flat and abs(y) < 1e-6:
+        # A side-to-side reach drawn in the picture plane can cross
+        # horizontal without turning the block over on its long axis.
+        spread = math.degrees(math.atan2(x * sign, -z))
+        return np.array([0.0, close_angle(spread, old[1])])
     if previous is None:
         return choices[0]
     # A high spread branch represents the same ray but also turns the side
@@ -56,7 +61,19 @@ def trunk(data):
     twist = 0.0
     if "right_shoulder" in p and "left_shoulder" in p:
         span = mat.T @ (p["right_shoulder"] - p["left_shoulder"])
-        if length(span[:2]) > 0.15 * length(p["neck"] - p["hip"]) and span[0] > 0:
+        if (
+            data.get("method") == "2d"
+            and not data.get("corrected")
+            and abs(math.cos(math.radians(data["angle"][0]))) < 0.01
+        ):
+            # In profile the unobserved lateral component is effectively zero.
+            # atan2 of that rounding error would pin every twist to the limit.
+            # Estimate the visible fraction of a shoulder span instead.
+            span_length = 0.78 * length(p["neck"] - p["hip"])
+            twist = math.degrees(
+                math.asin(np.clip(span[1] / max(span_length, 1.0e-6), -0.94, 0.94))
+            )
+        elif length(span[:2]) > 0.15 * length(p["neck"] - p["hip"]) and span[0] > 0:
             twist = np.clip(math.degrees(math.atan2(span[1], span[0])), -70, 70)
     return lean, tilt, twist, mat @ spin(2, twist)
 
@@ -74,18 +91,37 @@ def bend(data, part, chest, previous, classic):
     base = p[a]
     middle = (base + p[c]) * 0.5 if rigid else p[b]
     if min(length(middle - base), length(p[c] - middle)) < minimum:
-        return {}
+        # A foreshortened forearm can put the wrist beside the elbow.
+        # The end of the single block is still measurable from its base.
+        if (
+            rigid
+            or data.get("method") not in ("2d", "3d")
+            or data.get("corrected")
+            or length(p[c] - base) < 2 * minimum
+        ):
+            return {}
+        rigid = True
+        middle = (base + p[c]) * 0.5
     u, d = unit(middle - base), unit(p[c] - middle)
     if not rigid:
         # Preserve the direction at the acting end. A very folded elbow needs
         # some of the shoulder-to-wrist line to keep its silhouette readable.
         d = unit(0.76 * d + 0.24 * unit(p[c] - base))
+    if part in data.get("guides", {}):
+        upper, lower, w = data["guides"][part]
+        if np.dot(d, lower) > -0.25:
+            u = unit((1.0 - w) * u + w * upper)
+            d = unit((1.0 - w) * d + w * lower)
     # Classic expects both directions in actor space. The portable actor's arms
     # are chest-local. Supplying the same angles would turn the chest twice.
     if not classic and not leg:
         u, d = chest.T @ u, chest.T @ d
-    guide = angles(u, sign, previous.get(b))
-    block = angles(d, sign, previous.get(part))
+    flat = (
+        data.get("method") == "2d"
+        and abs(math.sin(math.radians(data.get("angle", (0, 0))[0]))) < 1e-6
+    )
+    guide = angles(u, sign, previous.get(b), flat)
+    block = angles(d, sign, previous.get(part), flat)
     previous[part], previous[b] = block, guide
     slide = 0.0 if rigid else (0.66 if leg else 0.55)
     # A pure rigid direction has the same upper and lower angle. Keep a
@@ -233,6 +269,41 @@ def floor(samples, cuts=(1,)):
     )
 
 
+def stance(samples, aspect):
+    """Recover a wide, quiet stance from visible front or back views."""
+    measured = []
+    for row in samples.values():
+        pts = row["uv"]
+        if row.get("method") not in ("2d", "3d") or row.get("rigid") or row.get("corrected"):
+            continue
+        if not {"left_ankle", "right_ankle", "hip", "neck"} <= pts.keys():
+            continue
+        yaw = float(row["angle"][0])
+        view = math.cos(math.radians(yaw))
+        if abs(view) < 0.84 or abs(row.get("bank", 0)) > 9:
+            continue
+        right, left = pts["right_ankle"], pts["left_ankle"]
+        h = bar(row, aspect)
+        if h < 0.065 or abs(right[1] - left[1]) > 0.34 * h:
+            continue
+        if min(left[1], right[1]) - pts["hip"][1] < 0.56 * h:
+            continue
+        width = (left[0] - right[0]) * aspect / (h * view)
+        if 0.18 <= width <= 2.85:
+            measured.append(width)
+    if len(measured) < max(4, 0.62 * len(samples)):
+        return
+    low, mid, high = np.percentile(measured, [10, 50, 90])
+    if low < 0.69 or mid < 0.78 or high - low > 0.30 * mid:
+        return
+    radius = round(float(np.clip(mid, 0.78, 1.66)), 4)
+    out = round(math.degrees(math.asin((radius - 0.54) * 0.5)), 4)
+    return {
+        p: dict(at=[sign * radius, 0.0], out=out)
+        for p, sign in [("left_leg", -1), ("right_leg", 1)]
+    }
+
+
 def bar(data, aspect):
     uv = data["uv"]
     return max(0.02, length((uv["neck"][:2] - uv["hip"][:2]) * [aspect, 1]))
@@ -266,7 +337,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         center = np.median(hips, axis=0)
         # Reference translation is a screen-space estimate. Travel is opt-in
         # for a known locked camera. A pan must not launch the character.
-        for f, data in group.items():
+        guided = group
+        if plan and plan.get("motion_reader"):
+            guided = plan["motion_reader"].assist(group, aspect, plan.get("holds", []))
+        for f, data in guided.items():
             row = shape(data, previous, classic, stand)
             uv = data["uv"]["hip"]
             x = (uv[0] - center[0]) * aspect * 2 / height
@@ -318,29 +392,67 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         pins = restrict(plan, pins)
         stabilize(samples, observed, cuts, pins, plan["fps"])
     legs = {"left_leg": [-0.55, 0.0], "right_leg": [0.55, 0.0]} if stand else {}
+    if stand and support == "auto" and (wide := stance(observed, aspect)):
+        legs = wide
+        # Leave the upper face seated in the pelvis while the trunk shifts.
+        tilt = math.radians(wide["left_leg"]["out"])
+        top = 2 * math.cos(tilt) + 0.5 * math.sin(tilt)
+        for row in samples.values():
+            row["hip"] = min(row["hip"], top - 0.06)
+        notes.append(
+            "Matched a wide two-foot stance. Verify both outside shoe edges and the hip shift."
+        )
     corrections = constrain(samples, observed, legs, classic, cuts)
     if plan:
         from grounding import turns, flight_preview, adjoining_support, plant_preview
 
-        if not stand and support == "auto" and not plan.get("plants") and not plan.get("flights"):
+        if (
+            not stand
+            and support == "auto"
+            and plan.get("infer_flight", True)
+            and not plan.get("plants")
+            and not plan.get("flights")
+        ):
             notes.extend(turns(observed, samples, cuts, plan, pins))
             if plan["flights"]:
                 notes.extend(adjoining_support(observed, samples, plan, pins))
         if not stand and plan.get("foot_analysis"):
             from walk_fit import solve
 
-            notes.extend(solve(observed, samples, cuts, plan, pins, classic))
+            from background_motion import infer
+
+            notes.extend(
+                infer(observed, samples, cuts, plan, pins, classic)
+                or solve(observed, samples, cuts, plan, pins, classic)
+            )
         plant_preview(observed, samples, plan.get("plants", []))
         flight_preview(observed, plan.get("flights", []), classic)
         calibrate(observed, cuts, plan)
+        people = any(d.get("method") in ("2d", "3d") for d in observed.values())
+        if people:
+            from camera_reach import reach, normalize
+
+            if not stand:
+                from ankle_fit import ankles
+
+                ankles(samples, observed, plan, classic, cuts)
+                from leg_spacing import separate
+
+                separate(samples, observed, plan, classic, cuts)
+            reach(samples, observed, plan, classic, cuts)
         adjust_tips(samples, observed, plan)
+        if people:
+            normalize(samples, observed, plan, classic, cuts)
+            from arm_framing import adjust
+
+            adjust(samples, observed, plan, classic)
     if corrections:
         notes.append(
             "Inspect attachment offsets on "
             + ", ".join(sorted(corrections))
             + ". Torso and head clearance changed the first placement."
         )
-    if plan and plan.get("flights") and not classic:
+    if plan and plan.get("flights") and not classic and not plan.get("automatic_travel"):
         for row in samples.values():
             row.pop("left_clearance", None)
             row.pop("right_clearance", None)

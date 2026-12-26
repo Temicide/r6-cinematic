@@ -119,6 +119,11 @@ def compose(plan, observed, feet, cuts, pins, panels, marks):
         group = {f: d for f, d in observed.items() if first <= f < end}
         cam = lens(group, plan["input_aspect"], plan["aspect"])
         selected = select(group, pins | set(panels), plan["input_aspect"], plan["fps"])
+        # An automatic accent is also a playback pin. Placing it on the
+        # second tick of a held drawing would restart the actor's clock
+        # and interpolate any occluded channels on that tick.
+        origin = {f: a for a, b in plan.get("holds", ()) for f in range(a + 1, b + 1)}
+        selected = sorted({f if f in pins or f in panels else origin.get(f, f) for f in selected})
         for f in selected:
             what, read = describe(group[f], feet)
             item = dict(frame=f, what=what, read=read)

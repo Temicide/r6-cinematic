@@ -643,6 +643,14 @@ def sub_pose(t, r, i, u):
             return matrices, actual_root
     if not getattr(t, "edited", False):
         matrix, _ = a.evaluate(i + 1 + u)
+        for part in a.bridges.get(i + 1, ()):
+            # Preserve the shoulder's turn and move the block in chest space
+            # between the two trusted endpoints. Use the same path on export.
+            def offset(pose):
+                return point(inverse(pose["torso"]), pose[part][:3, 3])
+
+            loc = (1 - u) * offset(t.poses[r][i]) + u * offset(t.poses[r][j])
+            matrix[part][:3, 3] = point(matrix["torso"], loc)
         # Reproduce only the contact correction on affected channels. Sampling
         # every part as a chord would flatten the swing of the free hand.
         affected = {

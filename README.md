@@ -2,7 +2,7 @@
 
 A local animation toolkit and [agent skill](SKILL.md) for Roblox R6. Start from a clip, a storyboard or an existing performance. Get editable poses, a camera, comparison sheets and a checked game export. The six blocks stay rigid.
 
-The included R6 landmark models run on CPU through OpenCV. Training used procedurally projected boxes. Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
+The included R6 landmark models run on CPU through OpenCV. Their training used procedurally projected boxes. The optional temporal models use [sports joint tracks and original procedural motion](references/human-benchmark.md). Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
 
 ## Try it
 
@@ -57,9 +57,22 @@ Inspect the source and played pictures together. A clean geometry check cannot s
 - **R6 video** works best on one well-framed character with distinct blocks. A second local model and a sequence of alternate crops help when sleeves or hair hide a joint. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
 - **Footwork** can recover alternating side-view steps, a braced lunge, heel-to-toe pivots and an estimated root path under a tracking camera. Check the [floor prints](references/blocking.md#check-motion-against-a-fixed-floor) separately from the lens. A game controller still has to supply the corresponding travel.
 - **Timing** preserves repeated drawings in full-rate video, including mixed holds and smooth moves. Check the last drawing and its release in `observations/points.json`. Use [explicit holds](references/blocking.md#preserve-the-source-rhythm) when the camera moves.
-- **Human references** can use Apple Vision on supported macOS systems with Swift, or a [local MediaPipe model](references/blocking.md#optional-human-detector) with `--human-model FILE.task`. Manual points work cross-platform. **Stills** can be timed as panels. One still cannot specify a full movement.
+- **Human and drawn references** can use [local RTMW-x and person recovery](references/blocking.md#optional-human-detector), Apple Vision, MediaPipe or measured points. Review who is being followed through every crossing. Stills need authored timing.
 - **Measured recordings** can restore the six native blocks and camera from matching transform samples. Props, ownership, sound cues and gameplay handoffs need explicit authoring.
 - **Depth, cropped hands, spinning silhouettes, camera motion and close contact** can be ambiguous. Review the overlays. The estimator is an aid for blocking and timing. It cannot certify a professional result or recover hidden action from pixels alone.
+
+## Playback refinement
+
+For a confirmed study of one human performer, install the optional readers once, then build with an existing rig. See [model terms and offline installation](references/blocking.md#optional-human-detector).
+
+```sh
+python -m pip install onnxruntime
+python scripts/install_rtmw.py --download
+python scripts/install_rtmw.py --people --download
+python scripts/r6.py block work/serve --detector human --build --out work/serve/take-01
+```
+
+Open `comparison.jpg`, `report.json` and `best.blend` under the new take's refinement folder. The [agent pass](references/refinement.md) measures Blender playback, tries bounded curve edits and keeps a rollback copy. Compare with `--refinement off`. M11 retargeting and M12 repair are optional experiments. See [tests on volleyball and animation](references/human-benchmark.md) and the [point tracker comparison](references/trackers.md) for the cases that still need attention.
 
 ## Install as a skill
 
@@ -89,4 +102,4 @@ The Blender tests require the stock master. See the [benchmark and limits](refer
 
 For a bug report, include a minimal original example, the command, the first incorrect frame and what should have happened. For changes to the solver, include a regression test and compare both motion quality and coverage. Keep private media, credentials and third-party rigs outside pull requests.
 
-[MIT license](LICENSE) for the code, examples and included synthetic weights. Third-party tools and materials retain their own terms. This project is independent of Roblox.
+[MIT license](LICENSE) for the code, examples and included inference weights. The [pass labels](references/human-benchmark.md) retain CC BY 4.0. Third-party tools and materials retain their own terms. This project is independent of Roblox.

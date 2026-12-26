@@ -109,6 +109,509 @@ def guide(path):
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_measured_split_stance_is_grounded_without_widening_straight_poses(self):
+        from retarget import stance
+        from seating import classic_pose, sole
+
+        rows = {}
+        for i in range(1, 9):
+            sample = sketch()
+            for k in ["left_leg", "right_leg", "right_arm", "left_arm"]:
+                sample.pop(k)
+            sample.update(right_ankle=[0.32, 0.86], left_ankle=[0.68, 0.86])
+            rows[i] = drawing(sample, 1.0, "front", str(i), manual=False)
+        feet = stance(rows, 1.0)
+        self.assertAlmostEqual(feet["right_leg"]["at"][0], 1.44, places=4)
+        row = dict(hip=1.85, lean=0, tilt=0, twist=0)
+        for part in feet:
+            block = classic_pose(row, feet)[part]
+            self.assertAlmostEqual(sole(block), 0)
+            self.assertAlmostEqual(abs((block[0] + block[1][:, 2])[0]), 0.54, places=4)
+        for s in rows.values():
+            s["uv"]["left_ankle"][0] = 0.459
+        self.assertIsNone(stance(rows, 1.0))
+
+    def test_caption_can_join_two_long_holds_but_not_a_moving_wrist_or_a_pin(self):
+        from drawing_clock import merge_runs
+
+        a = np.full((192, 320, 3), 76, np.uint8)
+        b = a.copy()
+        cv2.putText(b, "HOLD THE POSE FOR TWO", (9, 171), 0, 0.78, (255, 255, 255), 2, 16)
+        data = drawing(sketch(), 1.6, "front", "a", manual=False)
+        paths = {1: a, 5: b, 8: b}
+        rows = {f: data for f in paths}
+        runs = [(1, 4), (5, 8)]
+
+        def test(fixed=()):
+            return merge_runs(runs, paths, rows, fixed, (), lambda a: a)
+
+        self.assertEqual(test(), [(1, 8)])
+        self.assertEqual(test([5]), runs)
+        b[92:98, 93:97] = 255
+        self.assertEqual(test(), runs)
+        b[92:98, 93:97] = 76
+        d = drawing(sketch(), 1.6, "front", "b", manual=False)
+        d["uv"]["left_wrist"][0] += 0.055
+        rows[5] = d
+        self.assertEqual(test(), runs)
+
+    def test_player_track_crossing_miss_and_ambiguous_groups(self):
+        from person_path import route
+
+        box = [0, 0, 1, 1]
+        ticks = list(range(1, 19))
+        seen = {}
+        group = {}
+        for f in ticks:
+            x = 0.14 + 0.04 * f
+            group[f] = [
+                (np.array([1.0 - x, 0.5]), np.array([0.19, 0.4]), 0.91, np.array([0.0, 1.0])),
+                (np.array([x, 0.5]), np.array([0.20, 0.4]), 0.91, np.array([1.0, 0.0])),
+            ]
+            if f == 8:
+                group[f].pop()
+            if f in (2, 4, 5):
+                seen[f] = dict(hip=np.array([x, 0.55]), neck=np.array([x, 0.44])), 1.0
+        self.assertIsNone(route(group, {}, ticks, 1.0, box))
+        windows = route(group, seen, ticks, 1.0, box)
+        self.assertIsNotNone(windows)
+        for i in ticks:
+            self.assertAlmostEqual((windows[i][0] + windows[i][2]) / 2, 0.14 + 0.04 * i, places=3)
+
+    def test_temporal_windows_keep_visibility_and_distinct_actors(self):
+        from motion_prior import Motion, windows
+        from repair_net import Reader
+        from repair_features import WINDOW, WIDTH
+
+        rows = {j: drawing(sketch(), 1.6, "front", str(j), manual=False) for j in range(11, 30)}
+        self.assertIsNone(windows({11: rows[11]}, 1.6, []))
+        del rows[15]
+        rows[18]["discounted"] = {"left_wrist": "other player"}
+        x, h, p = windows(rows, 1.6, [[11, 13]])
+        self.assertEqual(x.shape, (19, 33, 50))
+        self.assertEqual(x[2, 16, 49], 1)
+        self.assertEqual(p[7, 8, 2], 0)
+        self.assertFalse(p[4].any())
+        motion = Motion()
+        out = motion.run(x)
+        self.assertEqual(out.shape, (19, 33, 87))
+        repair = Reader()
+        self.assertEqual(repair.run(np.zeros((3, WINDOW, WIDTH))).shape, (3, WINDOW, 13))
+        with self.assertRaises(ValueError):
+            motion.run(x[:, :32])
+        with tempfile.TemporaryDirectory() as t:
+            bad = Path(t) / "invalid.onnx"
+            bad.write_bytes(b"broken")
+            with self.assertRaisesRegex(ValueError, "revision"):
+                Reader(bad)
+            with self.assertRaisesRegex(ValueError, "revision"):
+                Motion(bad)
+
+    def test_foreshortened_forearm_keeps_the_wrist(self):
+        from retarget import bend
+
+        marks = sketch()
+        marks["right_arm"] = [[0.4, 0.34], [0.43, 0.235], [0.43, 0.232]]
+        q = drawing(marks, 1, "front", "F1", manual=False)
+        v = bend(q, "right_arm", np.eye(3), {}, candidate.CLASSIC)
+        self.assertIn("right_arm", v)
+        self.assertEqual(v["right_elbow"][2], 0)
+        # An explicitly supplied degenerate bone is not an automatic guess.
+        q["method"] = "marks"
+        self.assertFalse(bend(q, "right_arm", np.eye(3), {}, candidate.CLASSIC))
+
+    def test_zoom_uses_actor_layer_and_releases_the_hand(self):
+        from drawing_clock import zoom
+
+        rng = np.random.default_rng(191)
+        im = rng.integers(8, 245, (256, 320, 3), np.uint8)
+        # Texture survives subpixel resampling. The flat far background
+        # moves separately so whole-frame flow is a poor test.
+        im = cv2.GaussianBlur(im, (5, 5), 1.1)
+        uv = drawing(sketch(), 1.25, "front", "A", manual=False)["uv"]
+        affine = np.array([[0.972, 0.0, 10.0], [0.0, 0.972, 4.0]])
+        other = cv2.warpAffine(im, affine, (320, 256))
+        other[:, :88] = im[:, :88]
+        self.assertEqual(zoom(im, other, uv), "pan")
+        x, y = np.rint(affine @ np.r_[uv["right_wrist"] * [320, 256], 1]).astype(int)
+        other[y - 15 : y + 15, x - 15 : x + 15] = other[25:55, 13:43]
+        self.assertIsNone(zoom(im, other, uv))
+        self.assertIsNone(zoom(im, im, uv))
+
+    def test_missing_wrist_and_an_isolated_weak_peak(self):
+        from hidden_wrist import recover
+
+        def series(peak, start=1):
+            rows = {}
+            readings = {}
+            for f in range(start, 5):
+                mid = f in (2, 3)
+                p = sketch()
+                p["right_arm"] = [[0.4, 0.34], [0.41, 0.16], [0.42, 0.15]]
+                d = drawing(p, 1, "front", str(f), manual=False)
+                if not mid:
+                    d["uv"].pop("right_wrist")
+                    d["xyz"].pop("right_wrist")
+                    d["uv"]["right_elbow"] = np.array([0.41, 0.45])
+                    d["xyz"]["right_elbow"] = np.array([-0.41, 0.0, -0.45])
+                rows[f] = d
+                v = np.array([0.42, 0.15] if mid else [0.44, 0.51])
+                readings[f] = {"right_wrist": (v, peak if mid else 5.2)}
+            recover(rows, readings, 1.0)
+            return rows
+
+        lost = series(6.1)
+        self.assertNotIn("right_wrist", lost[1]["uv"])
+        self.assertIn("right_wrist", lost[1]["inferred"])
+        self.assertLess(lost[2]["inferred"]["right_wrist"][1], 0)
+        self.assertNotIn("right_wrist", lost[2]["uv"])
+        self.assertEqual(lost[2]["discounted"]["right_wrist"], [0.42, 0.15])
+        for shot in (series(8.2), series(6.1, 2)):
+            self.assertNotIn("discounted", shot[2])
+            np.testing.assert_allclose(shot[2]["uv"]["right_wrist"], [0.42, 0.15])
+
+    def test_palm_and_neighbors_must_agree_to_replace_a_weak_wrist(self):
+        from hidden_wrist import align
+
+        def candidate(peak=5.95, palm=(0.38, 0.58), split=False):
+            rows = {f: drawing(sketch(), 1, "front", str(f), manual=False) for f in (1, 2, 3)}
+            if split:
+                rows[3]["angle"] = (90, 0)
+            point = np.array([0.715, 0.34])
+            d = rows[2]
+            original = d["xyz"]["right_wrist"].copy()
+            d["uv"]["right_wrist"] = point
+            align(rows, {2: {"right_wrist": (point, peak, np.array(palm), 5.0)}}, 1.0)
+            return d, original
+
+        corrected, orig = candidate()
+        np.testing.assert_allclose(corrected["uv"]["right_wrist"], [0.38, 0.58])
+        self.assertFalse(np.allclose(corrected["xyz"]["right_wrist"], orig))
+        self.assertEqual(corrected["filtered"]["right_wrist"], [0.715, 0.34])
+        for d, _ in (candidate(7.1), candidate(palm=(0.73, 0.34)), candidate(split=True)):
+            self.assertNotIn("filtered", d)
+            np.testing.assert_allclose(d["uv"]["right_wrist"], [0.715, 0.34])
+
+    def test_profile_shoulders_do_not_force_a_full_turn(self):
+        from retarget import trunk
+
+        q = dict(
+            method="2d",
+            angle=(90, 0),
+            xyz={
+                "hip": np.zeros(3),
+                "neck": np.array([0.0, 0.0, 1.0]),
+                "right_shoulder": np.array([1.0e-16, 0.08, 1.0]),
+                "left_shoulder": np.array([-1.0e-16, -0.08, 1.0]),
+            },
+        )
+        self.assertAlmostEqual(trunk(q)[2], np.degrees(np.arcsin(0.16 / 0.78)))
+        q["method"] = "3d"
+        self.assertAlmostEqual(trunk(q)[2], 70)
+        q.update(method="2d", corrected={"neck": [0, 0]})
+        self.assertAlmostEqual(trunk(q)[2], 70)
+
+    def test_tracking_camera_guards_scale_without_changing_a_normal_shot(self):
+        from frame_limits import cover
+
+        ticks = list(range(1, 25))
+        basis = np.eye(3)[[0, 2, 1]]
+        plan = dict(fps=24, aspect=1.0)
+        group = {
+            f: {
+                "torso": np.zeros(3),
+                "body": {"torso": (np.zeros(3), np.eye(3))},
+                "uv": {"neck": np.array([0.5, 0.40]), "hip": np.array([0.5, 0.60])},
+            }
+            for f in ticks
+        }
+        eye = np.tile([0.0, 0.0, 10.0], (len(ticks), 1))
+        cover(ticks, group, eye, basis, plan, 60)
+        np.testing.assert_allclose(eye[:, 2], 10.0)
+        group[13]["uv"]["neck"][1] = 0.50
+        cover(ticks, group, eye, basis, plan, 60)
+        self.assertGreater(eye[12, 2], 11)
+        self.assertGreater(eye[12, 2], eye[6, 2])
+        self.assertGreater(eye[6, 2], 10)
+        self.assertLess(eye[:, 2].max(), 12.3)
+
+    def test_uncropped_subject_can_be_recovered_without_switching_players(self):
+        from wholebody import recover, subject_window
+
+        def row(f, x):
+            y = np.array([x, 0.51])
+            return {"hip": y, "neck": y - [0.01, 0.10]}, 1.0
+
+        frames = list(range(1, 15))
+        key = {f: row(f, 0.71 + 0.01 * f) for f in (1, 2, 3, 6, 13)}
+        self.assertIsNotNone(subject_window(key, frames))
+        self.assertIsNone(subject_window({**key, 6: row(6, 0.18)}, frames))
+        self.assertIsNone(subject_window(key, frames[:4]))
+
+        def trial(value):
+            return [(f, *row(f, value + 0.01 * f)) for f in frames]
+
+        full = (0.0, 0.0, 1.0, 1.0)
+        with patch("wholebody.predict", return_value=trial(0.71)) as read:
+            self.assertIsNone(recover(None, {}, frames, [0.4, 0.2, 1, 0.8], key))
+            read.assert_not_called()
+            box, batch, _ = recover(None, {}, frames, full, key)
+            self.assertEqual(len(batch), 14)
+            self.assertGreater(box[0], 0.32)
+            self.assertLessEqual(box[2], 1.0)
+        with patch("wholebody.predict", return_value=trial(0.61)):
+            self.assertIsNone(recover(None, {}, frames, full, key))
+
+    def test_moving_crop_never_supplies_a_pose_or_hops_onto_the_next_player(self):
+        from body_window import anchors, follow
+
+        def pose(x):
+            return {"hip": np.array([x, 0.55]), "neck": np.array([x, 0.44])}, 1.0
+
+        order = list(range(1, 29))
+        box = [0.0, 0.12, 0.95, 0.88]
+        path = {f: pose(0.10 + 0.025 * f) for f in order}
+        seed = {f: path[f] for f in (9, 10, 11, 14, 15, 16, 17, 18, 19)}
+        self.assertIsNone(anchors({**seed, 11: pose(0.9)}, order, box))
+        self.assertIsNone(anchors(path, order, box))
+        self.assertIsNone(anchors(seed, order[:4] + order[5:], box))
+
+        def detect(other=False):
+            def sample(net, paths, frames, windows, hands):
+                for f in frames:
+                    # F4 has no measurement at all.
+                    uv, aspect = pose(0.19) if other and f >= 26 else path[f]
+                    yield f, uv if f != 4 else {}, aspect
+
+            return sample
+
+        windows, found, _ = follow(None, {}, order, box, seed, detect())
+        self.assertEqual(set(found), set(order) - {4})
+        self.assertLess(windows[1][0] + 0.35, windows[28][0])
+        self.assertIsNone(follow(None, {}, order, box, seed, detect(True)))
+
+    def test_profile_vote_needs_consistent_nose_and_shoulder_evidence(self):
+        from wholebody import facing
+
+        def row(i, d):
+            return (
+                dict(
+                    neck=np.array([0.5, 0.5]),
+                    hip=np.array([0.5, 0.6]),
+                    head=np.array([0.5, 0.455]),
+                    nose=np.array([0.5 + d * (0.021 if i % 2 else 0.012), 0.46]),
+                    right_shoulder=np.array([0.51, 0.5]),
+                    left_shoulder=np.array([0.49, 0.5]),
+                ),
+                1.0,
+            )
+
+        even = [row(i, 1) for i in range(16)]
+        self.assertEqual(facing(even), "right")
+        self.assertEqual(facing([row(i, -1) for i in range(16)]), "left")
+        self.assertEqual(facing([row(i, 1 if i < 8 else -1) for i in range(16)]), "auto")
+
+    def test_tucked_jump_needs_two_real_contacts_and_one_chest_arc(self):
+        from background_motion import tucked, departures
+
+        pts = np.zeros((34, 4, 2))
+        pts[:, :, 1] = [0, -1, 1.7, 1.65]
+        t = np.linspace(0, 1, 19)
+        arc = 4 * t * (1 - t)
+        pts[7:26, :2, 1] -= arc[:, None]
+        pts[7:26, 2:, 1] -= (arc * (1.0 + 0.72 * np.sin(2 * np.pi * t) ** 2))[:, None]
+        pts[7:26, :, 0] = np.linspace(0, 3, len(arc))[:, None]
+        pts[26:, :, 0] = 3
+        self.assertTrue(tucked(pts, 24))
+        events = departures(pts, 24)
+        self.assertEqual([(a, b) for a, b, _ in events], [(7, 25)])
+        single = pts.copy()
+        single[:, 3, 1] = 1.70
+        self.assertFalse(tucked(single, 24))
+        pts[17, 0:2, 1] += 1.0
+        self.assertFalse(tucked(pts, 24))
+        self.assertFalse(tucked(pts[:24], 24))
+
+    def test_panning_holds_and_uninterrupted_motion(self):
+        from drawing_clock import repeated
+
+        rng = np.random.default_rng(19)
+        plates = []
+        for _ in range(4):
+            a = rng.integers(0, 256, (200, 280, 3), dtype=np.uint8)
+            plates.extend([a, np.roll(a, 3, axis=1)])
+        paths = {i: i for i in range(1, 9)}
+        rows = {f: drawing(sketch(), 1.4, "front", str(f), manual=False) for f in paths}
+
+        def detect(images, edges):
+            return repeated(paths, rows, set(edges), set(), lambda i: images[i - 1])
+
+        self.assertEqual(detect(plates, [1]), [(f, f + 1, True) for f in (1, 3, 5, 7)])
+        self.assertFalse(detect(plates, [1, 5]))
+        self.assertFalse(detect([np.roll(plates[0], i, 1) for i in range(8)], [1]))
+        rows[4]["corrected"] = {"head": [0.5, 0.25]}
+        self.assertFalse(detect(plates, [1]))
+
+    def test_on_twos_distinguish_a_pan_and_a_camera_cut(self):
+        from landmarks import reframes
+
+        def draw(xs):
+            return {
+                f: drawing(sketch(float(x)), 1, "front", str(f), manual=False)
+                for f, x in enumerate(np.repeat(xs, 2), 1)
+            }
+
+        rows = draw([0.18, 0.25, 0.37, 0.50, 0.63, 0.72, 0.75])
+        self.assertEqual(reframes(rows, [1], 1), [])
+        rows = draw([0.18, 0.21, 0.23, 0.62, 0.65, 0.68, 0.72])
+        self.assertEqual(reframes(rows, [1], 1), [7])
+        self.assertEqual(reframes(rows, [1, 7], 1), [])
+
+    def test_jump_requires_two_feet_a_trunk_and_ground_on_both_sides(self):
+        from background_motion import departures, quiet_spans
+
+        seq = np.zeros((33, 4, 2))
+        seq[:, :, 1] = [0.0, -1.0, 1.45, 1.44]
+        t = np.linspace(0, 1, 15)
+        air = 4 * t * (1 - t)
+        self.assertFalse(departures(seq, 24))
+        seq[8:23, :2, 1] -= air[:, None]
+        self.assertFalse(departures(seq, 24))
+        seq[8:23, 2, 1] -= air
+        self.assertFalse(departures(seq, 24))
+        seq[8:23, 3, 1] -= air
+        arcs = departures(seq, 24)
+        self.assertEqual(len(arcs), 1)
+        a, b, h = arcs[0]
+        self.assertEqual((a, b), (8, 22))
+        self.assertAlmostEqual(h, 1.7, places=4)
+        rests = quiet_spans(seq, True, arcs, 24)
+        self.assertEqual(len(rests), 4)
+        self.assertTrue(all(j <= a or i >= b for i, j, _ in rests))
+        self.assertFalse(departures(seq[:19], 24))
+        seq[14:17, 3, 1] = np.nan
+        self.assertFalse(departures(seq, 24))
+
+    def test_background_translation_cancels_subject_pan(self):
+        from background_motion import analyse, departures, displacement
+
+        rng = np.random.default_rng(222)
+        img = rng.integers(0, 256, (216, 320, 3), dtype=np.uint8)
+        paths = {}
+        rows = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in range(1, 18):
+                path = Path(tmp) / f"frame{f}.png"
+                self.assertTrue(cv2.imwrite(str(path), np.roll(img, 2 * f, axis=1)))
+                paths[f] = path
+                rows[f] = drawing(
+                    sketch(0.38 + 2 * f / 320), 320 / 216, "front", str(f), manual=False
+                )
+            points, scene, _ = analyse(paths, rows, sorted(rows), 320 / 216, 24)
+            self.assertLess(np.ptp(points[:, 0, 0]), 0.006)
+            self.assertAlmostEqual(scene[-1, 0], 32 / 216, places=3)
+            self.assertFalse(departures(points, 24))
+        blank = np.zeros((128, 160), np.uint8)
+        self.assertIsNone(displacement((blank, blank), (blank, blank)))
+
+    def test_pair_choice_penalises_an_unobserved_rotation_reversal(self):
+        from camera_reach import ARMS, Option, path
+
+        def pair(turn):
+            return Option(0, np.zeros(3), np.zeros(3), (), np.zeros(3), spin(0, turn)), None
+
+        choices = [
+            (1, np.array([0.0]), [pair(0)]),
+            (2, np.array([0.0, 0.31]), [pair(40), pair(1)]),
+            (3, np.array([0.0]), [pair(2)]),
+        ]
+        obs = {i: drawing(sketch(), 1, "front", str(i), manual=False) for i in (1, 2, 3)}
+        self.assertEqual(path(choices, obs, ARMS, 24), [0, 1, 0])
+        obs[2]["uv"]["right_wrist"][1] -= 0.36
+        self.assertEqual(path(choices, obs, ARMS, 24), [0, 0, 0])
+
+    def test_torso_space_arm_interpolation_respects_an_unobserved_cut(self):
+        import copy
+        from retarget import shape
+        from camera_reach import normalize
+        from seating import constrain
+
+        data = {f: drawing(sketch(), 1.5, "front", str(f), manual=False) for f in [1, 2, 4]}
+        for key in ["xyz", "uv"]:
+            del data[2][key]["right_wrist"]
+        samples = {
+            f: shape(row, {}, candidate.CLASSIC, False) | {"hip": 2.0} for f, row in data.items()
+        }
+        constrain(samples, data, {}, candidate.CLASSIC, [1, 3])
+        row = copy.deepcopy(samples)
+        normalize(row, data, {"fps": 24}, candidate.CLASSIC, [1, 3])
+        self.assertNotIn("right_arm", row[2])
+        normalize(samples, data, {"fps": 24}, candidate.CLASSIC, [1])
+        self.assertIn("right_arm", samples[2])
+        self.assertNotIn("right_wrist", data[2]["uv"])
+
+    def test_hidden_leg_gets_room_without_changing_heights(self):
+        from leg_spacing import offsets
+        from seating import gap, HALF
+
+        r, other = np.array([0.08, 0.0, 1.0]), np.array([-0.06, 0.0, 1.0])
+        body = {
+            "right_leg": (r, np.eye(3)),
+            "left_leg": (other, np.eye(3)),
+            "torso": (np.array([0.0, 0.0, 2.93]), np.eye(3)),
+        }
+        obs = {"uv": {"right_ankle": np.zeros(2)}, "angle": [0.0, 0.0]}
+        x, y = offsets(body, obs, np.zeros((2, 3)))
+        self.assertEqual((x[2], y[2]), (0, 0))
+        self.assertGreater(gap((r + x, np.eye(3)), HALF, (other + y, np.eye(3))), -0.2)
+
+    def test_subject_crop_and_simcc_coordinates(self):
+        from wholebody import patch as crop, decode
+
+        image = np.full((200, 400, 3), 127, np.uint8)
+        data, rect = crop(image, [0.10, 0.2, 0.50, 0.8])
+        self.assertEqual(data.shape, (3, 384, 288))
+        self.assertEqual(data.dtype, np.float32)
+        x = np.zeros((133, 576))
+        y = np.zeros((133, 768))
+        x[[5, 6, 11, 12, 9], 288] = 8
+        y[[5, 6, 11, 12], 384] = 7
+        uv = decode(x, y, rect)
+        np.testing.assert_allclose(uv["hip"], [0.30, 0.50], atol=1e-6)
+        self.assertNotIn("left_wrist", uv)
+        with self.assertRaisesRegex(ValueError, "133"):
+            decode(x[:17], y, rect)
+        y[0, 0] = np.nan
+        with self.assertRaisesRegex(ValueError, "Nonfinite"):
+            decode(x, y, rect)
+
+    def test_external_detector_only_installs_verified_bytes(self):
+        from install_rtmw import store
+        from io import BytesIO
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "test.onnx"
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                store(BytesIO(b"test"), dest)
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(Path(tmp).iterdir()))
+
+    def test_portrait_canvas_has_an_inverse_for_overlay_scores(self):
+        data = {
+            "role": "Actor",
+            "cuts": [1],
+            "canvas": [0.5, 1],
+            "frames": {"1": {"method": "2d", "uv": {"hip": [0.82, 0.7]}}},
+        }
+        result = assess(data, 16 / 9, lambda r, f: {"hip": [0.66, 0.7]})
+        self.assertAlmostEqual(result["summary"]["hip"]["worst"], 0)
+        data["canvas"] = [1.0, 0.5]
+        result = assess(data, 16 / 9, lambda r, f: {"hip": [0.82, 0.6]})
+        self.assertAlmostEqual(result["summary"]["hip"]["worst"], 0)
+        data["canvas"] = [0, 1]
+        with self.assertRaisesRegex(ValueError, "framing"):
+            assess(data, 16 / 9, lambda r, f: {})
+
     def test_nonuniform_smoother_against_dense_solution(self):
         rng = np.random.default_rng(75)
         for n in [3, 4, 11, 48]:

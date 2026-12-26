@@ -174,6 +174,120 @@ def issues(t):
 
 
 class Portable(unittest.TestCase):
+    @unittest.skipUnless(BLENDER, "use --blender to check rollback and anchor preservation")
+    def test_edits_only_the_detached_arm_and_keeps_previous_take(self):
+        from retake import Project, refine
+        from played_arc import Playback, reject
+
+        with tempfile.TemporaryDirectory() as x:
+            folder = Path(x)
+            data = simple(11)
+            data["actors"]["Lead"]["keys"] = {
+                "1": {"hip": 1.94, "right_arm": [0, 0, 0], "right_arm_shift": [0, 0, 0]},
+                "4": {"right_arm_shift": [0, 0, 0]},
+                "5": {"right_arm_shift": [0.18, 0, 0]},
+                "6": {"right_arm_shift": [0, 0, 0]},
+                "11": {"right_arm": [0, 0, 0]},
+            }
+            o = folder / "observations"
+            o.mkdir()
+            write(folder / "motion.json", data)
+            write(
+                o / "points.json",
+                dict(
+                    role="Lead",
+                    cuts=[1],
+                    pins=[3, 10],
+                    frames={
+                        str(f): dict(method="2d", uv={"neck": [0.5, 0.34], "hip": [0.5, 0.57]})
+                        for f in range(1, 12)
+                    },
+                ),
+            )
+            write(o / "report.json", dict(role="Lead", support="stand"))
+            p = Project(folder)
+            result = refine(p, "agent", 3)
+            r = folder / "refinement"
+            self.assertEqual(result["initial_errors"], 1)
+            self.assertEqual(result["remaining_errors"], 0)
+            self.assertEqual(result["accepted"], 1)
+            self.assertTrue((r / "best.blend").is_file())
+            self.assertEqual(load(r / "before-motion.json"), data)
+            self.assertLess(result["best"]["max_gap"], 0.001)
+            with np.load(r / "before.npz") as before, np.load(r / "after.npz") as after:
+                a, b = Playback(before, p.refs), Playback(after, p.refs)
+                np.testing.assert_allclose(
+                    a.world[:, [0, 1, 3, 4, 5]], b.world[:, [0, 1, 3, 4, 5]], atol=1.0e-5
+                )
+                np.testing.assert_allclose(a.p[[0, 2, 9, 10]], b.p[[0, 2, 9, 10]], atol=1.0e-5)
+                edits = {(4, 0)}
+                self.assertIsNone(reject(a, b, edits))
+                b.world[0, 2, 0, 3] += 0.02
+                self.assertEqual(reject(a, b, edits), "Protected pose moved")
+                b.world[0, 2, 0, 3] -= 0.02
+                b.all_lens[1, 1, 3] += 0.03
+                self.assertEqual(reject(a, b, edits), "Lens changed")
+            with self.assertRaisesRegex(ValueError, "journal"):
+                refine(p, "agent", 3)
+
+    def test_split_stance_matches_the_replayed_feet(self):
+        from body import Actor
+        from seating import classic_pose
+
+        feet = {
+            "left_leg": {"at": [-1.46, 0], "out": 27},
+            "right_leg": {"at": [1.46, 0], "out": 27},
+        }
+        actor = Actor("Lead", dict(keys={"1": {"hip": 1.85}}, feet=feet), 4, False, [])
+        stock = classic_pose(dict(hip=1.85, lean=0, tilt=0, twist=0), feet)
+        for part, held in actor.fixed.items():
+            np.testing.assert_allclose(held[:3, 3], stock[part][0])
+            np.testing.assert_allclose(held[:3, :3], stock[part][1])
+        feet["left_leg"]["out"] = 78
+        with self.assertRaisesRegex(ValueError, "spread"):
+            Actor("Lead", dict(keys={"1": {"hip": 1.85}}, feet=feet), 4, False, [])
+
+    def test_scores_consider_only_visible_pairs_and_the_original_clock(self):
+        from measure_playback import project_take, score, NAMES
+        from volleyball import labels, CASES
+
+        actual = Take(simple())
+        h = 900
+        size = [round(h * actual.aspect), h]
+        pts = project_take(actual, "Lead")
+        data = dict(
+            picture=size,
+            fps=actual.fps,
+            points=[{k: (h * p).tolist() for k, p in zip(NAMES, row)} for row in pts],
+        )
+        clean = score(actual, data)
+        self.assertLess(clean["wrist"]["mean"], 1.0e-7)
+        self.assertEqual(clean["ankle"]["count"], 2 * actual.n)
+        data["points"][0].pop("right_ankle")
+        result = score(actual, data)
+        self.assertEqual(result["ankle"]["count"], 2 * actual.n - 1)
+        self.assertEqual(result["arcStep"]["count"], 4 * (actual.n - 1) - 1)
+        self.assertEqual(result["arcJitter"]["count"], 4 * (actual.n - 2) - 1)
+        for change in (
+            dict(fps=29),
+            dict(points=data["points"][1:]),
+            dict(picture=[4, 5]),
+            dict(strike=["right_ankle", 1, 1, 3]),
+            dict(stances=[("right", 1, 1)]),
+        ):
+            with self.assertRaises(ValueError):
+                score(actual, {**data, **change})
+        for name, case in CASES.items():
+            left, top, right, bottom = case["crop"]
+            dims = [2 * round(288 * (right - left) / (bottom - top)), 576]
+            truth = labels(name, dims)
+            self.assertEqual(len(case["ticks"]), len(truth["points"]))
+            for row in truth["points"]:
+                self.assertLessEqual(set(row), set(NAMES))
+                self.assertTrue(
+                    all(0 <= x <= dims[0] and 0 <= y <= dims[1] for x, y in row.values())
+                )
+
     def setUp(self):
         td = tempfile.TemporaryDirectory(prefix="R6 test scene ")
         self.addCleanup(td.cleanup)
@@ -335,6 +449,32 @@ class Portable(unittest.TestCase):
         ]
         t = Take(d)
         self.assertEqual(t.sources["Lead"][1:9], t.sources["Other"][1:9])
+
+    def test_clearance_only_applies_outside_flight(self):
+        from body import Actor, centre
+        from space import sole
+
+        actor = Actor(
+            "R",
+            {
+                "keys": {"1": {"hip": 1.4, "right_clearance": 0.08, "left_clearance": 0}},
+                "flights": [{"from": 3, "to": 9, "height": 1.25}],
+            },
+            12,
+            False,
+            [],
+        )
+        for f in (2, 3, 9, 10):
+            q, _ = actor.evaluate(f)
+            self.assertAlmostEqual(sole(q["right_leg"]), 0.08)
+            self.assertAlmostEqual(sole(q["left_leg"]), 0.0)
+        first = centre(actor.evaluate(3)[0])
+        for f in (3.25, 4, 6, 8, 8.75):
+            u = (f - 3) / 6
+            q, _ = actor.evaluate(f)
+            np.testing.assert_allclose(centre(q), first + [0, 0, 5 * u * (1 - u)], atol=1e-6)
+            # A single mass-centre translation preserves the authored block arrangement.
+            self.assertAlmostEqual(sole(q["right_leg"]), sole(q["left_leg"]))
 
     def test_free_flight_and_premature_catch(self):
         t = Take(example("trick"))

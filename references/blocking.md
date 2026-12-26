@@ -6,7 +6,7 @@ Read the agreed story. Watch the complete action before accepting a solve. Write
 
 1. **Matching measured recording.** If the source performance is yours and comes with the corresponding six-block transform stream, pass `--recording path/to/filmed.json --source-role A --from-frame 268`. Frame 268 becomes delivery frame 1. The file needs `first`, `last`, `fps`, `wide`, `cuts`, `cam` and `roles`. Each camera sample is a position, nine row-major orientation values and twice the tangent of half the vertical field of view. Each block supplies `at` and `turn` arrays in stage space, Z up. This route reads numbers only. Check source and delivery alignment. It carries the actor and lens. Author the prop, contact, sound and event tracks separately.
 2. **One R6 performer.** Start with `--detector r6`. The local estimator reads a colour-coded rig most reliably. Use `--view front`, `back`, `left` or `right` when you know where the camera is. Right means looking at the actor's right side. For a crowd, specify `--box .25,.03,.83,.96` in left, top, right, bottom fractions. Keep the acting hand inside. Review the entire shot for identity swaps.
-3. **Human movement study.** Use `--detector human` for a single visible performer with Apple Vision on supported macOS and Swift. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. With a local MediaPipe bundle you can work across platforms.
+3. **Human movement study.** Use `--detector human` for a single visible performer. Prefer the local RTMW-x reader for human and drawn volleyball studies. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. With a local MediaPipe bundle you can work across platforms.
 4. **Drawings, difficult views and mixed shots.** Mark the clearest extremes and breakdowns yourself. A still describes a pose. Give the action its missing approach, follow-through and recovery. For several stills provide a timing map. For an original performance use the story, an appropriate motion example and authored keys.
 
 Auto detection chooses one estimator within each shot. A human or a stylised figure can confuse an R6 detector. Examine the numbered pages before using a result. Use all frames for contact, cuts, fast motion and short holds. `--every 3` is for a first look at long footage.
@@ -21,9 +21,19 @@ When the horizon or composition reveals a different camera, set `lenses` in the 
 
 ### Optional human detector
 
-For a human clip on supported macOS with Swift, use `--detector human` for [Vision](https://developer.apple.com/documentation/vision/detecting-human-body-poses-in-3d-with-vision). The tracker retries uncertain frames with a border and checks torso identity against independently measured joints. Two overlapping people still need a tighter region or landmark corrections.
+For a human or drawn athlete, use `--detector human`. The optional reader estimates the body and hands. The second download helps recover the selected player when the first read drops frames. Run these once from the skill folder with the same Python used to block the shot.
 
-To use [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker), install `mediapipe` in the Python environment running the skill and obtain a trusted Pose Landmarker `.task` bundle separately under its terms. Use `--human-model path/to/pose_landmarker_full.task --view right` for an athlete running towards screen right. This option selects human detection directly. You can also set `R6_HUMAN_MODEL` to the local path for human shots in automatic mode. No model is downloaded at runtime. Human and R6 proportions differ. Check the planted shoe, wrist arc, takeoff and shoulder line after retargeting.
+```sh
+python -m pip install onnxruntime
+python scripts/install_rtmw.py --download
+python scripts/install_rtmw.py --people --download
+```
+
+These are separate [RTMW-x](https://huggingface.co/twehrbein/ExMR#license) and [YOLOX-s](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_yolox) files, about 184 MB and 36 MB. Review the upstream licences. Only the two explicit download commands contact the model host. Use `--file PATH` in place of `--download` for a matching file or `--status` to check the cache. The installer verifies the exact release and SHA-256 before publishing to the local cache. Neither file travels with this skill.
+
+Keep the player and both wrists inside `--box LEFT,TOP,RIGHT,BOTTOM` in 0–1 picture coordinates. Check the first, middle and last positions and step through crossings in the numbered observations. A detector can follow a defender after the attacker leaves the frame. Correct actor-side joints on the last reliable pose, the crossing and the first clear pose. Use `--assist` with full marked poses. A still arm at the edge of an occlusion may be a tracking loss. Check whether the drawing itself repeats. Watch the [played comparisons](refinement.md) and read the [measured limitations](human-benchmark.md).
+
+An explicit `--human-model` takes precedence over `R6_HUMAN_MODEL`, the verified RTMW-x cache and the macOS fallback. Use a trusted RTMW-x 384×288 SimCC ONNX export, a local [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) `.task` with the `mediapipe` package, or `--human-model vision` for [Vision](https://developer.apple.com/documentation/vision/detecting-human-body-poses-in-3d-with-vision) on supported macOS with Swift. Use measured marks if no reader is available. Inference stays local.
 
 ## Decisions the animator owns
 

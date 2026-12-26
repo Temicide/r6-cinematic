@@ -235,10 +235,14 @@ def observations(plan, paths, marks, opts):
         if todo and opts.detector != "r6":
             order = sorted(todo)
             model = explicit_human or os.environ.get("R6_HUMAN_MODEL")
-            if model:
+            if not model:
+                from install_rtmw import available
+
+                model = available()
+            if model and model != "vision":
                 from human_pose import read_people
 
-                responses = read_people(model, paths, order, camera, box)
+                responses = read_people(model, paths, order, camera, box, cuts)
             else:
                 responses = {}
                 try:
@@ -287,7 +291,11 @@ def facts(rows):
             corrected=d.get("corrected", {}),
             hint=d.get("hint", "auto"),
             crops=d.get("views", 1),
+            **({"locator": d["locator"]} if "locator" in d else {}),
+            **({"focus": d["focus"]} if "focus" in d else {}),
             inferred={k: v.round(7).tolist() for k, v in d.get("inferred", {}).items()},
+            **({"discounted": d["discounted"]} if d.get("discounted") else {}),
+            **({"filtered": d["filtered"]} if d.get("filtered") else {}),
             confidence=d.get("confidence", {}),
             roll=d.get("roll", 0),
             bank=d.get("bank", 0),
@@ -369,6 +377,12 @@ def solve(opts):
     original = (src / story.FILE).read_bytes()
     plan = candidate.study(src, opts)
     n = plan["frames"]
+    if getattr(opts, "retarget", "solver") == "m11":
+        if opts.recording or opts.detector == "r6" or not plan["clip"]:
+            raise ValueError("M11 expects 2D human motion from video")
+        from motion_prior import Motion
+
+        plan["motion_reader"] = Motion()
     if type(plan["fps"]) is not int or not 1 <= plan["fps"] <= 120:
         raise ValueError("Study needs integer fps in 1..120")
     plan["tripod"] = opts.tripod or opts.travel
@@ -402,6 +416,24 @@ def solve(opts):
         plan["foot_analysis"] = support == "auto" and "plants" not in marks and not manual
         if plan["plants"] or plan["flights"] or opts.travel:
             support = "free"
+        plan["infer_flight"] = "flights" not in marks and "plants" not in marks and not manual
+        if (
+            plan["clip"]
+            and opts.every == 1
+            and support == "auto"
+            and plan["infer_flight"]
+            and not leg_fix
+            and not opts.travel
+        ):
+            plan["_images"] = paths
+    # Fit the original proportions. A portrait plate shown in a wide
+    # scene should gain room beside the performer, never a wider reach.
+    if candidate.CLASSIC and plan["clip"] and not opts.recording and ratios:
+        source_ratio = float(np.median(list(ratios.values())))
+        factor = source_ratio / plan["aspect"]
+        if abs(factor - 1) > 0.001 and all(abs(r - source_ratio) < 0.001 for r in ratios.values()):
+            plan["canvas"] = [min(factor, 1.0), min(1.0 / factor, 1.0)]
+            plan["aspect"] = source_ratio
     dest.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=dest.parent) as temp:
         folder = Path(temp) / "take"
@@ -418,7 +450,9 @@ def solve(opts):
                 "pins": sorted(pins),
                 "panels": panels,
                 "holds": plan.get("holds", []),
+                "pan_holds": plan.get("pan_holds", []),
                 "aspect": ratios,
+                "canvas": plan.get("canvas", [1.0, 1.0]),
                 "recording": plan.get("recording"),
             },
         )
@@ -434,6 +468,10 @@ def solve(opts):
                     notes.append(
                         "Automatic ground prints disabled to keep the leg corrections. Verify the floor and mark the load windows."
                     )
+            if any(d.get("filtered") for d in observed.values()):
+                notes.append(
+                    "A weak wrist peak disagreed with both neighbours and the hand. Inspect filtered pixels in observations/points.json before trusting the contact."
+                )
             if plan.get("holds"):
                 origin = "Declared" if "holds" in marks else "Detected"
                 notes.append(
@@ -492,6 +530,17 @@ def solve(opts):
             for flight in plan.get("flights", []):
                 a, b = flight["from"], flight["to"]
                 pins.update([a, a + 1, (a + b) // 2, b - 1, b])
+            if reader := plan.get("motion_reader"):
+                write(
+                    evidence / "motion-guide.json",
+                    dict(model="M11", sha256=reader.hash, frames=reader.records),
+                )
+                if reader.frames:
+                    notes.append(
+                        f"M11 guided {reader.frames} frames with {reader.inferred} estimated joints. Check depth and actor side against the measured pixels. Estimated support never sets a contact."
+                    )
+                else:
+                    notes.append("No eligible 2D sequence for M11. Kept the measured solver.")
             notes += warnings
             media(src, folder, plan, paths)
             if (src / story.FILE).read_bytes() != original:
@@ -526,6 +575,29 @@ def solve(opts):
                 "notes": notes,
             },
         )
+        from retake import finish
+
+        finish(folder, opts, plan, observed, notes)
+        # The replay may add warnings or decline every proposal. Persist
+        # that decision in the same evidence that drove this candidate.
+        result = read(evidence / "report.json")
+        result["notes"] = notes
+        if plan["clip"] and not opts.recording and opts.every == 1 and not manual:
+            omitted = []
+            for a, b in zip(cuts, [*cuts[1:], n + 1]):
+                missing = [f for f in range(a, b) if f not in observed]
+                if missing and len(missing) > 0.25 * (b - a):
+                    omitted.append([a, b - 1, len(missing)])
+            if omitted:
+                notes.append(
+                    f"Sparse measurements in {omitted} (first, last, missing). Recheck the player, narrow the selection or add anchors before trusting the motion."
+                )
+                result["sparse_shots"] = omitted
+        revised = evidence / "reviewed-report.json"
+        write(revised, result)
+        revised.replace(evidence / "report.json")
+        if (src / story.FILE).read_bytes() != original:
+            raise ValueError("The agreement changed during playback. Read it and regenerate.")
         if dest.exists() or dest.is_symlink():
             raise ValueError(f"Preserving new work in {dest}")
         folder.rename(dest)
