@@ -1283,6 +1283,63 @@ assert s.camera.get('r6_shot')==1
             self.assertEqual(stats["betweenPoseChecks"], 17 * 18)
             self.assertLess(stats["maxBetweenDifference"], 0.0001)
 
+    def test_support_from_pixels(self):
+        from benchmark import run
+
+        for name in ("walk", "stop", "dash"):
+            folder = self.work / name
+            result = run(name, folder, automatic=True)
+            self.assertEqual(result["errors"], 0)
+            self.assertGreaterEqual(len(result["contacts"]), 2)
+            for load_window in result["contacts"]:
+                self.assertLess(load_window["drift"], 0.018, load_window)
+                self.assertLess(load_window["floor"], 0.005, load_window)
+            for k in ("left_leg", "right_leg"):
+                self.assertLess(result["parts"][k]["max"], 0.10)
+            motion = load(folder / "blocked/motion.json")
+            lead = motion["actors"]["Lead"]
+            self.assertTrue(any(r.get("roll") for r in lead["plants"]))
+            take = Take(motion)
+            checked = stage(folder / "export", take, record(take))
+            self.assertLess(checked["Lead"]["supportBetweenKeys"], 0.018)
+            part = lead["plants"][0]
+            take.poses["Lead"][part["from"] - 1][part["part"]][1, 3] += 0.1
+            self.assertIn("roll", issues(take))
+            if name == "walk":
+                self.assertTrue(motion["shots"][0]["linear"])
+                self.assertIn("travel", lead["linear"])
+                self.assertLess(result["parts"]["torso"]["max"], 0.04)
+
+    def test_tracking_shot_stops_at_a_cut(self):
+        from benchmark import input_frames
+
+        src = self.work / "two"
+        walk = input_frames(src, "walk")
+        extra = self.work / "next"
+        run = input_frames(extra, "dash")
+        for i in range(1, run.n + 1):
+            shutil.copyfile(extra / "ref" / f"{i:04d}.jpg", src / "ref" / f"{i + walk.n:04d}.jpg")
+        n = walk.n + run.n
+        for name in ("study.json", "motion.json"):
+            data = load(src / name)
+            data["frames"] = n
+            if name == "study.json":
+                data["cuts"] = [walk.n + 1]
+                data["clip"].update(frames=n, end=n / data["fps"])
+            write(src / name, data)
+        invoke(self.work, "block", src, "--detector", "r6")
+        take = Take(load(src / "blocked/motion.json"))
+        role = take.actors["Lead"]
+        y = [role.channels(f)["travel"][1] for f in range(1, n + 1)]
+        self.assertAlmostEqual(y[walk.n - 1], y[walk.n])
+        self.assertGreater(y[walk.n - 1] - y[0], 2.0)
+        self.assertGreater(y[-1] - y[walk.n], 4.0)
+        self.assertTrue(all(b <= walk.n or a > walk.n for _, a, b, _, _ in role.plants))
+        invoke(self.work, "block", src, "--support", "free", "--out", self.work / "unlocked")
+        free = Take(load(self.work / "unlocked/motion.json")).actors["Lead"]
+        self.assertFalse(free.plants)
+        self.assertNotIn("travel", free.curves)
+
     def test_recover_wave_and_inversion_from_rgb(self):
         from benchmark import run
 

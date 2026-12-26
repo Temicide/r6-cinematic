@@ -161,7 +161,7 @@ def sparse(samples, observations, pins, cuts, classic):
             frames, values = zip(*items)
             v = np.array(values)
             margin = 3.0
-            if name in ("move", "travel", "hip", "up") or name.endswith("_shift"):
+            if name in ("move", "travel", "hip", "up") or name.endswith(("_shift", "_clearance")):
                 margin = 0.028
             elif name.endswith(("_elbow", "_knee")):
                 margin = np.array([5.0, 5.0, 0.09])
@@ -326,6 +326,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
             notes.extend(turns(observed, samples, cuts, plan, pins))
             if plan["flights"]:
                 notes.extend(adjoining_support(observed, samples, plan, pins))
+        if not stand and plan.get("foot_analysis"):
+            from walk_fit import solve
+
+            notes.extend(solve(observed, samples, cuts, plan, pins, classic))
         plant_preview(observed, samples, plan.get("plants", []))
         flight_preview(observed, plan.get("flights", []), classic)
         calibrate(observed, cuts, plan)

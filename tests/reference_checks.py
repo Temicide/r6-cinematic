@@ -156,6 +156,46 @@ class ReferenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 intervals(bad, 12)
 
+    def test_roll_contact_in_turned_frame(self):
+        from sole_roll import slip, tilted
+
+        standing = np.eye(4)
+        standing[:3, :3] = spin(2, -53.0)
+        standing[:3, 3] = [1.5, -3.0, 2.2]
+        for offset in np.linspace(-1.2, 1.2, 25):
+            hip = standing[:3, 3] + offset * standing[:3, 1] + [0.0, 0.0, 1.0]
+            m = tilted(standing, hip)
+            self.assertLess(slip(m, standing), 1e-7)
+            self.assertAlmostEqual(float((m[:3, 3] + m[:3, 2] - hip) @ standing[:3, 1]), 0.0)
+            m[1, 3] += 0.08
+            self.assertGreater(slip(m, standing), 0.07)
+        with self.assertRaisesRegex(ValueError, "reach"):
+            tilted(standing, standing[:3, 3] - standing[:3, 1] * 4)
+        row = {"part": "right_leg", "from": 2, "to": 5, "at": [0.55, 0], "roll": True}
+        plants, _, _ = intervals({"plants": [row]}, 8)
+        self.assertTrue(plants[0]["roll"])
+        with self.assertRaisesRegex(ValueError, "roll"):
+            intervals({"plants": [dict(row, roll=1)]}, 8)
+
+    def test_alternate_support_or_skip(self):
+        from walk_fit import choose
+
+        d = np.array(
+            [
+                [1, 0.67, 0.33, 0, -0.33, -0.67, -1, -0.5, 0.3, 0.9, 1, 1, 1],
+                [-1, -0.8, -0.4, 0.1, 0.5, 0.9, 1, 0.67, 0.33, 0, -0.33, -0.67, -1],
+            ]
+        )
+        z = np.zeros_like(d)
+        root = np.arange(13) / 3.0
+        for s in (1.0, -1.0):
+            est, contacts = choose(d * s, z, root * s, 24)
+            np.testing.assert_allclose(est, root * s)
+            self.assertEqual([q[2] for q in contacts], [0, 1])
+        self.assertIsNone(choose(d, z + 1, root, 24))
+        self.assertIsNone(choose(np.tile(d[0], (2, 1)), z, root, 24))
+        self.assertIsNone(choose(d * 0, z, root, 24))
+
     def test_no_label_swaps_through_a_cut(self):
         rows = {i: drawing(sketch(), 16 / 9, "front", str(i)) for i in range(1, 8)}
         for i, d in rows.items():

@@ -37,9 +37,11 @@ D="$D/blocked"
 
 For a new folder, include `--story-text "$BEATS" --delegated "$REPLY"` with the user's actual delegation, or `--agree "$REPLY"` with their confirmation. For an existing unposed study run `block "$D" --build`. For a posed take or edited scene, work from that source. Never restart over manual work.
 
+**Check the floor separately from the camera.** At full rate the reference solver can infer a rolling print and root travel from alternating side-view strides. Read `plants` in `observations/report.json`. Step through heel strike, passing pose and push-off with a fixed grid. Inspect the leg behind the body. A good camera match can hide a sliding sole. Use `--support free` to disable inferred support, or supply the measured footwork. Check the held drawing and its release against `holds` in `observations/points.json`.
+
 **Keep going after the first solve.** Inspect the numbered observations and comparison overlays against the source frames. Repair actor swaps, missing contact frames or an ambiguous view with a few measured landmarks and rerun `block` from the original study into a fresh `--out`. When the observations are sound, correct the motion, weights and camera in the candidate. Read the measured errors and verify the played pictures before accepting a revision.
 
-Use `--stills` for ordered panels, `--use study` for a movement study with different timing. For a walk or run, start with `python3 "$R" gait run "$D" --speed 16` in a fresh folder. For other originals and repairs, borrow motion from a relevant [example](examples/) or plan. Omit legacy styling. See [reference and Blender operations](references/production.md) only as needed.
+Use `--stills` for ordered panels, `--use study` for a movement study with different timing. For an original walk or run without a reference, start with `python3 "$R" gait run "$D" --speed 16` in a fresh folder. For other originals and repairs, borrow motion from a relevant [example](examples/) or plan. Omit legacy styling. See [reference and Blender operations](references/production.md) only as needed.
 
 ## 2. Direct it like an animator
 

@@ -4,20 +4,9 @@ import math
 
 import numpy as np
 
+from sole_roll import pitch
 from space import frame, point, rx
 from timing import Curve, fields, integer, number, smooth
-
-
-def pitch(d):
-    """Forward distance to the sole's neutral centre. Heel then toe stay on the floor."""
-    u = abs(d)
-    if u >= 2.25:
-        raise ValueError(
-            "The foot cannot reach. Reduce speed, shorten stance or use a faster cycle"
-        )
-    return math.copysign(
-        math.degrees(math.asin((u - 0.5) / math.hypot(2, 0.5)) + math.atan(0.25)), d
-    )
 
 
 def rocker(center, d):

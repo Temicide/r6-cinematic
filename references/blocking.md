@@ -32,6 +32,17 @@ To use [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solution
 - **Sides**. Green means actor right on the observation pages. Orange means actor left. A frontal right hand normally begins on the left of the picture. Keep an arm's anatomical name as it passes across the chest. Check the frame before, at and after the crossing.
 - **Multiple actors**. Isolate one role at a time into separate fresh candidates using the same clock. Reconcile both in one world and use one camera. Key their shared contact and separate them on release. Name the final controller and verify that only one event fires.
 
+## Check motion against a fixed floor
+
+For walking and running, use every frame. Auto support looks for alternating, low, sustained sweeps of the legs across the hip. On a clear side view it can estimate ground prints and the hip path. A rolling leg loads the rear edge, passes through a flat sole, then pushes off the front edge. Watch the free leg for a premature landing. Check the entire move with a locked grid too.
+
+When the hips stay near the same place in the picture and the feet alternate, the solver can infer a following camera and approximately constant root speed. With visible displacement it estimates travel from the hip path. A treadmill, a backward step, a moving platform and a moving lens can look similar. These are estimates in stage studs. Check the direction and actual speed against the reference. Preserve the controller's speed if the game sets it.
+
+- Inspect the first and last ticks in each `plants` row in `observations/report.json`. Check `flights` separately. The load windows can begin or end a frame early even with low drift. A missed, cropped or cut-off swing can leave gaps.
+- Use `--support free` to decline automatic prints and implied travel. With a known locked lens, `--travel --support free` still measures the lateral translation. Use `--support stand` only for two stationary feet.
+- Override the full set of prints in the marks file when the action calls for specific contacts. Keep `roll` off on a planted block. Set `"roll":true` to pivot from heel to toe over a ground print while the body passes. In the latter case `at` is the centre of the footprint with the leg upright. Supply or author the corresponding root travel.
+- For fast starts, inspect the moving shoulder against the planted leg, then the first airborne drawing. Check the landing and the next free heel together. The solver can flag an intentional running flight for inspection. An automatic contact never certifies the story beat.
+
 ## Correct the evidence
 
 Write JSON alongside the study. Pass it with `block STUDY --marks guide.json --out work/revision-02`. A new candidate preserves the prior one. This example describes a planted right-hand greeting with two rigid arm endpoints per drawing.
@@ -96,6 +107,6 @@ Set `holds` to provide your own exposure sheet. Each inclusive range needs a mea
 
 ## Research behind the checks
 
-[R6 walk feedback](https://devforum.roblox.com/t/feedback-on-2nd-r6-walk-animation/1779706) and [R6 combo feedback](https://devforum.roblox.com/t/feedback-on-r6-combo-animation/707780) motivate checking weight and the shoulder through a moving silhouette. Compare the [footskate cleanup work by Kovar, Schreiner and Gleicher](https://graphics.cs.wisc.edu/Papers/2002/KSG02/) when identifying a planted interval and blending its boundaries. Here each R6 leg is one rigid block. There is no extra knee to solve.
+[R6 walk feedback](https://devforum.roblox.com/t/feedback-on-2nd-r6-walk-animation/1779706) and [R6 combo feedback](https://devforum.roblox.com/t/feedback-on-r6-combo-animation/707780) motivate checking weight and the shoulder through a moving silhouette. Compare the [footskate cleanup work by Kovar, Schreiner and Gleicher](https://graphics.cs.wisc.edu/Papers/2002/KSG02/) when identifying a planted interval and blending its boundaries. The [contact discussion by Daniel Holden](https://theorangeduck.com/page/inverse-kinematics-foot-locking) explains why a low shoe alone gives unreliable stance estimates. Here each R6 leg is one rigid block. There is no extra knee to solve.
 
 After the R6 study, review [ATHLETE.X, 5.90–6.50 s](https://www.youtube.com/watch?v=OVP9-L5qmO8&t=5s). The near foot drops, the hips pass over it and the rear leg opens late. For the [AcuSpike approach, 20.30–22.30 s](https://www.youtube.com/watch?v=FMtUqoxfR50&t=20s), compare the arms trailing during the long braking step with their forward swing at launch. Use those transitions to choose support and arm keys. Keep any footage private and separate from distributable work.

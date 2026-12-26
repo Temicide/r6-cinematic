@@ -28,7 +28,7 @@ def intervals(marks, n):
             pins.update(q for q in (a - 1, a, b, b + 1) if 1 <= q <= n)
             yield label, d, a, b
 
-    for label, d, a, b in rows("plants", "part at from to yaw blend"):
+    for label, d, a, b in rows("plants", "part at from to yaw blend roll"):
         part = d.get("part")
         if part not in LEGS:
             raise ValueError(label + " needs right_leg or left_leg")
@@ -39,6 +39,9 @@ def intervals(marks, n):
             raise ValueError(label + " yaw must be a finite angle")
         if type(blend) is not int or not 0 <= blend <= n:
             raise ValueError(label + " blend must be in frames")
+        roll = d.get("roll", False)
+        if type(roll) is not bool:
+            raise ValueError(label + " roll must be true or false")
         for r in plants:
             if r["part"] != part:
                 continue
@@ -48,6 +51,8 @@ def intervals(marks, n):
         plants.append(
             {"part": part, "at": point, "from": a, "to": b, "yaw": float(yaw), "blend": blend}
         )
+        if roll:
+            plants[-1]["roll"] = True
     for label, d, a, b in rows("flights", "from to height"):
         height = d.get("height")
         if (
@@ -199,7 +204,7 @@ def plant_preview(observed, samples, plants):
         row = samples[f]
         # A sole lock replaces the free-leg swing. Preserve a low takeoff,
         # but avoid leaving the hips hanging above two upright leg blocks.
-        if len(held) == 2:
+        if len(held) == 2 and not any(p.get("roll") for p in held):
             row.pop("up", None)
             offset = min(0.0, 1.94 - row["hip"])
             row["hip"] += offset
@@ -208,4 +213,12 @@ def plant_preview(observed, samples, plants):
             }
             d["torso"] = d["body"]["torso"][0]
         for p in held:
-            d["body"][p["part"]] = np.r_[p["at"], 1.0], spin(2, p["yaw"])
+            standing = np.eye(4)
+            standing[:3, 3] = np.r_[p["at"], 1.0]
+            standing[:3, :3] = spin(2, p["yaw"])
+            if p.get("roll"):
+                from sole_roll import tilted
+
+                hip = np.r_[row.get("move", [0.0, 0.0]), row["hip"]] + row.get("travel", 0.0)
+                standing = tilted(standing, hip)
+            d["body"][p["part"]] = standing[:3, 3], standing[:3, :3]

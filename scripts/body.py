@@ -141,9 +141,10 @@ class Actor:
         for p, at in feet.items():
             self.fixed[p] = self.stage @ frame(xyz_at(at, p) + (0, 0, 1))
         self.plants = []
+        self.rolling = set()
         self.pins = {integer(p, "pin", high=n) for p in data.get("pins", [])}
         for r in data.get("plants", []):
-            fields(r, "part from to at yaw blend", role + ".plants")
+            fields(r, "part from to at yaw blend roll", role + ".plants")
             a, b = span(r, n, "plant")
             part = r.get("part")
             if part not in LEGS or part in feet:
@@ -158,6 +159,11 @@ class Actor:
                     b < lo and b + fade <= lo - old or hi < a and hi + old <= a - fade
                 ):
                     raise ValueError(f"{role}: overlapping {p} plants or blends, shorten the blend")
+            roll = r.get("roll", False)
+            if type(roll) is not bool:
+                raise ValueError(f"{role}: plant roll must be true or false")
+            if roll:
+                self.rolling.add((part, a))
             self.plants.append((part, a, b, dest, fade))
             self.pins.update([a, b])
             if b < n:
@@ -352,8 +358,16 @@ class Actor:
                 if key in d:
                     m[2, 3] += max(0.0, self.at[2] + d[key] - sole(m))
                 for target, a, b, held, fade in self.plants:
-                    if target == p:
-                        m = mix(m, frame(cycle) @ held, weight(tick, a, b, fade))
+                    if target != p or (w := weight(tick, a, b, fade)) <= 0:
+                        continue
+                    locked = frame(cycle) @ held
+                    if (p, a) in self.rolling:
+                        from sole_roll import tilted
+
+                        locked = tilted(locked, hip)
+                    m = mix(m, locked, w)
+                    if w < 1 and (p, a) in self.rolling:
+                        m[2, 3] += max(0.0, self.at[2] - sole(m))
             blocks[p] = m
         return blocks, origin
 

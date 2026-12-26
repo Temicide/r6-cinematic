@@ -206,7 +206,9 @@ def check_clip(t, role, path, seq=None):
         "maxMatrixError": worst,
     }
     stride = t.actors[role].stride
-    if stride:
+    if stride or t.actors[role].rolling:
+        from sole_roll import slip
+
         dist = 0.0
         actor = t.actors[role]
         for left, right in zip(expected, expected[1:]):
@@ -221,10 +223,14 @@ def check_clip(t, role, path, seq=None):
             origin = mix(t.roots[role][i], following, at - 1 - i)
             joints = {k: mix(left[1][k], right[1][k], 0.5) for k in PARTS}
             pose = reconstruct(joints, origin)
-            for p in LEGS:
-                dist = max(dist, stride.error(inverse(actor.stage) @ pose[p], at, p))
+            if stride:
+                for p in LEGS:
+                    dist = max(dist, stride.error(inverse(actor.stage) @ pose[p], at, p))
+            for p, a, b, standing, _ in actor.plants:
+                if (p, a) in actor.rolling and a <= at <= b:
+                    dist = max(dist, slip(pose[p], standing))
         metrics["supportBetweenKeys"] = round(dist, 6)
-        if stride.speed is not None:
+        if stride and stride.speed is not None:
             metrics["studsPerSecond"] = stride.speed
         if dist > 0.045:
             raise ValueError(

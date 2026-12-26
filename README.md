@@ -55,6 +55,7 @@ Inspect the source and played pictures together. A clean geometry check cannot s
 ## What it can see
 
 - **R6 video** works best on one well-framed character with distinct blocks. A second local model and a sequence of alternate crops help when sleeves or hair hide a joint. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
+- **Footwork** can recover alternating side-view steps, heel-to-toe pivots and an estimated root path under a tracking camera. Check the [floor prints](references/blocking.md#check-motion-against-a-fixed-floor) separately from the lens. A game controller still has to supply the corresponding travel.
 - **Timing** preserves repeated drawings in full-rate video, including mixed holds and smooth moves. Check the last drawing and its release in `observations/points.json`. Use [explicit holds](references/blocking.md#preserve-the-source-rhythm) when the camera moves.
 - **Human references** can use Apple Vision on supported macOS systems with Swift, or a [local MediaPipe model](references/blocking.md#optional-human-detector) with `--human-model FILE.task`. Manual points work cross-platform. **Stills** can be timed as panels. One still cannot specify a full movement.
 - **Measured recordings** can restore the six native blocks and camera from matching transform samples. Props, ownership, sound cues and gameplay handoffs need explicit authoring.

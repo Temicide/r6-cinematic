@@ -378,6 +378,7 @@ def solve(opts):
 
         plan["holds"] = detect_holds(plan, paths, observed, marks, cuts, pins, manual, opts.every)
         plan["hold_camera"] = "holds" not in marks
+        plan["foot_analysis"] = support == "auto" and "plants" not in marks and not manual
         if plan["plants"] or plan["flights"] or opts.travel:
             support = "free"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -490,6 +491,8 @@ def solve(opts):
                 "pose_rows": len(rows),
                 "role": role,
                 "support": "stand" if feet else "free",
+                "plants": plan.get("plants", []),
+                "flights": plan.get("flights", []),
                 "source_story": hashlib.sha256(original).hexdigest(),
                 "notes": notes,
             },

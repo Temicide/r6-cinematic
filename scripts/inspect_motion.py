@@ -290,9 +290,14 @@ def body_check(t, r, report):
             if np.linalg.norm(tip(row[p], p) - tip(held, p)) > 0.015 or angle(row[p], held) > 0.5:
                 report.add("plant", label(p), f, "A fixed shoe moved before push-off.")
         for p, lo, hi, held, fade in a.plants:
-            if lo <= f <= hi and (
-                np.linalg.norm(tip(row[p], p) - tip(held, p)) > 0.015 or angle(row[p], held) > 0.5
-            ):
+            if not lo <= f <= hi:
+                continue
+            if (p, lo) in a.rolling:
+                from sole_roll import slip
+
+                if slip(row[p], held) > 0.018:
+                    report.add("roll", label(p), f, "A loaded heel or toe left its floor print.")
+            elif np.linalg.norm(tip(row[p], p) - tip(held, p)) > 0.015 or angle(row[p], held) > 0.5:
                 report.add("plant", label(p), f, "A planted shoe moved or rotated.")
         if i:
             maximum = max(angle(rows[i - 1][p], m) for p, m in row.items())

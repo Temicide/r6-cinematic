@@ -99,7 +99,7 @@ def constrain_range(obj, controller, a, b, count, release=False):
 def supports(t, name, rig, rest):
     actor = t.actors[name]
     planted = [(p, 1, t.n, m) for p, m in actor.fixed.items()]
-    planted.extend((p, a, b, m) for p, a, b, m, _ in actor.plants)
+    planted.extend((p, a, b, m) for p, a, b, m, _ in actor.plants if (p, a) not in actor.rolling)
     for p, a, b, m in planted:
         label = LABEL[p]
         space = Matrix(m.tolist()) @ T(-Vector(REST[label])) @ rest[label]

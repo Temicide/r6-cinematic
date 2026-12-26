@@ -62,6 +62,10 @@ def build(src, folder, plan, role, observed, rows, feet, cuts, pins, panels, mar
     movie["shots"] = [
         {"frame": s["first"], "label": s["label"], "keys": s["cameras"]} for s in shots
     ]
+    for shot in movie["shots"]:
+        if observed.get(shot["frame"], {}).get("follow") is not None:
+            shot["linear"] = True
+            movie["actors"][role]["linear"] = ["travel"]
     if set(cuts) != {1, *plan["cuts"]}:
         movie["source"]["cut_note"] = (
             "Suspected same-set cut from the projected movement of the head, torso and shoulders. Inspect observations/points.json."

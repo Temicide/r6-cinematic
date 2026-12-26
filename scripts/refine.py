@@ -207,8 +207,28 @@ def calibrate(observed, cuts, plan):
     cameras = {}
     for first, last in zip(cuts, [*cuts[1:], plan["frames"] + 1]):
         group = {f: d for f, d in sorted(observed.items()) if first <= f < last}
-        base = lens(group, plan["input_aspect"], plan["aspect"])
-        cams = fit_shot(group, plan, first, base)
+        # Fit on a moving stage for a clear tracking pass. Stabilising
+        # the absolute depth instead would dolly through the actor on
+        # oblique angles and change the size of the near hand.
+        fit = group
+        offset_key = "follow" if any("follow" in d for d in group.values()) else "stage_offset"
+        if group and all(offset_key in d for d in group.values()):
+            fit = {
+                f: {
+                    **d,
+                    "torso": d["torso"] - d[offset_key],
+                    "body": {p: (x - d[offset_key], r) for p, (x, r) in d["body"].items()},
+                }
+                for f, d in group.items()
+            }
+        base = lens(fit, plan["input_aspect"], plan["aspect"])
+        cams = fit_shot(fit, plan, first, base)
+        if fit is not group:
+            if len(cams) == 1:
+                cams[str(max(group))] = cams[str(first)]
+            for key, cam in list(cams.items()):
+                offset = group.get(int(key), group[min(group)])[offset_key]
+                cams[key] = np.round(np.array(cam) + np.r_[offset, offset, 0.0, 0.0], 6).tolist()
         cameras[first] = cams
         ticks = sorted(map(int, cams))
         for f, d in group.items():

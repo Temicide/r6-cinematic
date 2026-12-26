@@ -26,6 +26,12 @@ CPU inference with the synthetic base weights, Python 3.12 and OpenCV 4.14. The 
 
 All eight candidates passed the hard geometry and timing checks in this run. Seventeen visual checks remained. The largest error is the far hand during the flip. Inspect the chart and the individual pictures before judging an occluded action. The JSON includes the median, 90th percentile, maximum, worst frame, and 90th percentile step disagreement across adjacent frames inside a shot. Exact numbers depend on library versions.
 
+## Contact regression
+
+The current benchmark also tests world motion on the walk, dash and braking controls. It reveals the original load windows to the evaluator after the solve. At each original support tick the evaluator rolls the lowest edge back to the centre of a neutral floor print and measures its bounding range in stage studs. It also reports the maximum sole-height error. An omitted print still counts. A quiet foot in a following camera can fail this check.
+
+The earlier walk recovered the pose in the picture but slid 2.23 studs during the first right-foot support. In the revised test, all twelve source windows across the three clips stayed within 0.001 stud on whole frames, without camera, speed or support hints. The tests also rebuild the exported joint transforms between keys. Check the input clocks separately. A stationary foot over a longer interval than the reference can score zero drift during the measured support but leave the ground late.
+
 ## What else to inspect
 
 - Match the visible motion in real time, then inspect the contact on the preceding and following frames. Confirm that the camera never covers up a wrong turn or early handoff.

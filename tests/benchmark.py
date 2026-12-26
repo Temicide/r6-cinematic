@@ -92,6 +92,56 @@ def positions(t, part):
     )
 
 
+def supports(source, actual):
+    """Reveal the original load windows only AFTER solving, even for a missed contact.
+
+    Measure the footprint under the played block. Changing from the back to
+    the front edge during roll should not count as a full stud of sliding.
+    Each stage uses local +Y forward and its ground plane at Z = 0.
+    """
+    from space import inverse, point, sole
+
+    rig = next(iter(source.actors.values()))
+    if rig.stride is None:
+        return []
+    role = next(iter(actual.actors))
+    local = inverse(actual.actors[role].stage)
+    spans = []
+    stride = rig.stride
+    for leg in ("right_leg", "left_leg"):
+        for f in range(1, source.n + 1):
+            if hasattr(stride, "phase"):
+                held = stride.phase(f, leg) <= stride.stance
+            else:
+                held = stride.segment(f, leg)[0] is not None
+            if not held:
+                continue
+            if not spans or spans[-1][0] != leg or spans[-1][2] != f - 1:
+                spans.append([leg, f, f])
+            else:
+                spans[-1][-1] = f
+    loads = []
+    for leg, first, last in spans:
+        prints = []
+        ground = []
+        for row in actual.poses[role][first - 1 : last]:
+            block = local @ row[leg]
+            edge = 0.5 if block[2, 1] < 0 else -0.5
+            prints.append(point(block, (0, edge, -1)) - [0, edge, 0])
+            ground.append(abs(sole(block)))
+        travel = np.ptp(prints, axis=0)
+        loads.append(
+            dict(
+                part=leg,
+                first=first,
+                last=last,
+                drift=float(np.linalg.norm(travel)),
+                floor=float(max(ground)),
+            )
+        )
+    return loads
+
+
 def run(name, folder, automatic=False):
     src = input_frames(folder, name)
     flags = [] if automatic else CASES[name]
@@ -124,6 +174,7 @@ def run(name, folder, automatic=False):
         frames=src.n,
         observations=len(observed["frames"]),
         flags=flags,
+        contacts=supports(src, actual),
         parts=stats,
         errors=qa["errors"],
         warnings=qa["warnings"],
@@ -166,6 +217,14 @@ def main():
                 + " ".join(f"{x:>6.2%}" for x in values)
                 + f" {r['errors']:>6} {r['warnings']:>6}",
                 flush=True,
+            )
+    for name, r in results.items():
+        if r.get("contacts"):
+            contacts = r["contacts"]
+            drift = max(row["drift"] for row in contacts)
+            floor = max(row["floor"] for row in contacts)
+            print(
+                f"{name:<10}  {len(contacts)} source supports, max pivot drift {drift:.5f}, sole height error {floor:.5f} studs"
             )
     if args.out:
         with args.out.open("x", encoding="utf8") as out:
