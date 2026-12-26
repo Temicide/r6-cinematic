@@ -1,0 +1,165 @@
+"""Let an animator inspect measured playback, supply decisions and compare separate editable takes."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import hashlib
+import json
+import shutil
+import subprocess
+import time
+
+
+from direct_checks import compare, grade
+from direct_keys import apply, validate
+from direct_review import review
+from motion_evidence import measure
+from reference_block import read, write, local, box_arg
+from retake import Project, sha
+import story
+
+
+def load(folder, classic):
+    story.require(folder)
+    desc = None
+    if classic:
+        import candidate
+
+        file = folder / "observations/editable.json"
+        if not file.is_file():
+            raise ValueError("Use a freshly blocked Classic scene with its numeric controls")
+        desc = candidate.controls(read(local(folder, "observations/editable.json")))
+        local(folder, "cast.blend")
+    return Project(folder, desc)
+
+
+def inputs(p):
+    """Include story, source, measurements and even missing frames in the identity."""
+    items = ["STORY.md", p.file, "observations/points.json", "observations/report.json"]
+    if p.classic:
+        items += ["cast.blend", "plan.json", "review.json", "observations/editable.json"]
+    opt = ["observations/marks.json", "study.json", "layout.json", "brief.md"]
+    opt.extend(f"ref/{i:04d}.jpg" for i in range(1, p.refs.n + 1))
+    items.extend(s for s in opt if (p.folder / s).is_file())
+    return {s: local(p.folder, s) for s in items}
+
+
+def token(p):
+    manifest = {k: sha(file) for k, file in inputs(p).items()}
+    if manifest[p.file] != p.source:
+        raise ValueError("Source changed while preparing the review")
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+
+
+def retain(out, p, best, plan):
+    """Restore only editable source and the inputs needed for another pass. No previous approval."""
+    for name, file in inputs(p).items():
+        if name in (p.file, "observations/editable.json", "review.json"):
+            continue
+        path = out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, path)
+    if p.classic:
+        write(out / "observations/editable.json", plan)
+        data = read(local(p.folder, "review.json"))
+        for key in ("build", "passed", "render", "released"):
+            data.pop(key, None)
+        write(out / "review.json", data)
+        write(out / "seen.json", dict(shots={}, ask={}, judge={}))
+    shutil.copyfile(best.folder / p.file, out / p.file)
+    shutil.copyfile(best.blend, out / "best.blend")
+    shutil.copyfile(best.folder / "played.npz", out / "played.npz")
+
+
+def direct(opts, classic=False):
+    start = time.monotonic()
+    folder = Path(opts.folder).resolve(strict=True)
+    dest = Path(opts.out).absolute()
+    if dest.exists() or dest.is_symlink() or dest.resolve().is_relative_to(folder):
+        raise ValueError("Choose a new review folder outside the source")
+    p = load(folder, classic)
+    src = token(p)
+    info = read(folder / "observations/points.json")
+    instruction = read(opts.plan) if opts.plan else None
+    if instruction is not None and instruction.get("source") != src:
+        raise ValueError("Stale direction. Inspect the current source again.")
+    reader = None
+    if opts.guide == "rtmw3d":
+        from depth_guide import Reader
+
+        reader = Reader(folder, box_arg(opts.box) if opts.box else None)
+    elif opts.box:
+        raise ValueError("The optional fallback rectangle applies to RTMW3D only")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent, prefix=".direct-") as tmp:
+        root = Path(tmp)
+        out = root / "review"
+        out.mkdir()
+        before = best = p.probe(root / "source", p.plan)
+        kept = p.plan
+        track = measure(info, before, opts.guide, reader)
+        track.details["source"] = src
+        from pose_reader import windows
+
+        track.details["role"] = p.role
+        track.details["windows"] = windows(track.arrays, before)
+        track.details["pivot"] = 0.825 if classic else 0.85
+        track.details["aspect"] = p.refs.aspect
+        track.details["canvas"] = info.get("canvas", [1.0, 1.0])
+        track.save(out)
+        shutil.copyfile(before.folder / "played.npz", out / "before.npz")
+        journal = dict(
+            source=src,
+            role=p.role,
+            guide=opts.guide,
+            original=before.summary(),
+            trials=[],
+            selected=None,
+            needs_visual_review=True,
+        )
+        frames = set(opts.at or [])
+        if instruction is not None:
+            protect, goals, trials = validate(instruction, src, info, before)
+            write(out / "direction.json", instruction)
+            minimum = grade(before, goals)
+            journal["baseline"] = minimum
+            frames.update(f for f, _ in goals)
+            for i, (label, reason, edits) in enumerate(trials, 1):
+                since = time.monotonic()
+                item = dict(name=label, reason=reason, frames=sorted(edits), rejected=[])
+                journal["trials"].append(item)
+                try:
+                    plan = apply(p, edits)
+                    candidate = p.probe(root / f"trial-{i}", plan)
+                    measured = grade(candidate, goals)
+                    item["result"] = measured
+                    item["rejected"] = compare(before, candidate, item, edits, protect, goals)
+                    if measured["error"] >= journal["baseline"]["error"] - 1.0e-5:
+                        item["rejected"].append("No measurable gain at the authored targets")
+                    if not item["rejected"] and measured["error"] < minimum["error"] - 1.0e-5:
+                        kept, best, minimum = plan, candidate, measured
+                        journal["selected"] = i
+                except (ArithmeticError, ValueError, subprocess.TimeoutExpired) as e:
+                    item["rejected"].append(str(e)[-550:])
+                item["seconds"] = round(time.monotonic() - since, 3)
+            journal["kept"] = minimum
+            retain(out / "take", p, best, kept)
+            journal["kept_sha256"] = sha(out / "take" / p.file)
+        if not frames:
+            frames.update(x["first"] for x in track.details["review"][:6])
+        journal["stills"] = review(folder, out, track, before, best, frames, opts.movie)
+        journal["seconds"] = round(time.monotonic() - start, 3)
+        if token(p) != src:
+            raise ValueError("Source changed during review, keeping the new edits")
+        write(out / "report.json", journal)
+        if dest.exists() or dest.is_symlink():
+            raise ValueError("Review destination now exists")
+        out.rename(dest)
+    print(
+        f"Inspected {before.count} frames in Blender. Guide available on {track.details['guide_frames']}."
+    )
+    print(f"Review {dest / 'index.json'} and the matched images before deciding.")
+    if instruction is not None:
+        print(
+            f"Retained trial {journal['selected'] or 'none'}. Compare {dest / 'take' / 'best.blend'} before release."
+        )
+    return 0

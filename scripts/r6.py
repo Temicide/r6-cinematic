@@ -210,6 +210,14 @@ def main():
         return story.main(sys.argv[2:])
     opts = parser().parse_args()
     environment()
+    if opts.command == "poses":
+        from pose_reader import show
+
+        return show(opts)
+    if opts.command == "direct":
+        from direct_take import direct
+
+        return direct(opts, classic=False)
     from pipeline import build, explain, finish, plan, verify
 
     if opts.command == "doctor":

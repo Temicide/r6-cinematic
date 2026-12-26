@@ -8,7 +8,7 @@ from played_arc import LIMBS, SIDE, length
 def derivative(c, t, side):
     """Read original incoming/outgoing velocities, even at an inserted breakdown."""
     if c is None or t < c.t[0] or t > c.t[-1]:
-        return np.zeros(3)
+        return np.zeros(3 if c is None else c.v.shape[1])
     idx = int(np.searchsorted(c.t, t))
     if c.t[idx] == t:
         return (c.incoming if side == "in" else c.outgoing)[idx].copy()
@@ -27,6 +27,14 @@ def put(data, actor, key, changes):
     n = actor.n
     if c and (c.period or c.linear):
         raise ValueError(f"Protect linear and cycling keys on {key}")
+    if not changes:
+        return
+    width = c.v.shape[1] if c else np.asarray(next(iter(changes.values()))).size
+
+    def value_of(x):
+        v = np.asarray(x).reshape(width).round(9)
+        return float(v[0]) if width == 1 else v.tolist()
+
     rows = data["keys"]
     handles = data.setdefault("tangents", {}).setdefault(key, {})
     keys = {frame + k for frame in changes for k in (-1, 0, 1) if 1 <= frame + k <= n}
@@ -36,11 +44,11 @@ def put(data, actor, key, changes):
             idx = int(np.searchsorted(c.t, f))
             keys.update(int(x) for x in c.t[max(0, idx - 1) : idx + 2])
     for f in sorted(keys):
-        raw = c(f) if c else np.zeros(3)
+        raw = c(f) if c else np.zeros(width)
         entry = rows.setdefault(str(f), {})
         if f in changes or key not in entry:
-            entry[key] = (raw + changes.get(f, 0.0)).round(9).tolist()
-        tangent = {side: derivative(c, f, side) for side in ("in", "out")}
+            entry[key] = value_of(raw + changes.get(f, 0.0))
+        tangent = {side: derivative(c, f, side) if c else np.zeros(width) for side in ("in", "out")}
         if f in changes:
             # A bounded tangent on the delta, with zero velocity at a reversal.
             a = changes[f] - changes.get(f - 1, 0.0)
@@ -48,7 +56,7 @@ def put(data, actor, key, changes):
             slope = np.divide(2 * a * b, a + b, out=np.zeros_like(a), where=a * b > 0)
             for side in tangent:
                 tangent[side] += slope
-        handles[str(f)] = {side: value.round(9).tolist() for side, value in tangent.items()}
+        handles[str(f)] = {side: value_of(value) for side, value in tangent.items()}
 
 
 def angle_move(b, i, j, xy, kind):

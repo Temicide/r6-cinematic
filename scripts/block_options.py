@@ -2,6 +2,36 @@
 
 
 def register(commands, ingest, portable=False):
+    poses = commands.add_parser(
+        "poses", help="Print frame-accurate numerical readings from an existing review"
+    )
+    poses.add_argument("folder", help="Evidence folder from direct")
+    poses.add_argument("--first", type=int, default=1)
+    poses.add_argument("--last", type=int)
+    poses.add_argument(
+        "--part", choices=("right_arm", "left_arm", "right_leg", "left_leg"), nargs="+"
+    )
+    direct = commands.add_parser(
+        "direct", help="Inspect measured Blender playback or test animator decisions on a copy"
+    )
+    direct.add_argument(
+        "folder", help="Measured take, with observations, its source keys and STORY.md"
+    )
+    direct.add_argument("--out", required=True, help="New review folder, outside this take")
+    direct.add_argument("--plan", help="Local direction JSON based on an earlier review")
+    direct.add_argument(
+        "--guide",
+        choices=["off", "m11", "rtmw3d"],
+        default="off",
+        help="Optional articulated estimate for the animator",
+    )
+    direct.add_argument(
+        "--box", help="Fallback normalized actor rectangle for older RTMW3D studies"
+    )
+    direct.add_argument("--at", type=int, nargs="+", help="One-based frames to inspect as stills")
+    direct.add_argument(
+        "--movie", action="store_true", help="Create local matched playback with FFmpeg"
+    )
     p = commands.add_parser("block", help="Turn a study into a fresh, editable R6 performance")
     p.add_argument("folder", help="Original study folder with confirmed STORY.md")
     ingest.add_argument(

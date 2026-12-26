@@ -447,6 +447,7 @@ def solve(opts):
             {
                 "role": role,
                 "frames": facts(observed),
+                "region": list(box_arg(opts.box)),
                 "rejected": rejected,
                 "cuts": cuts,
                 "pins": sorted(pins),
@@ -590,6 +591,8 @@ def solve(opts):
         from retake import finish
 
         finish(folder, opts, plan, observed, notes)
+        if plan.get("editable") is not None:
+            write(evidence / "editable.json", plan["editable"])
         # The replay may add warnings or decline every proposal. Persist
         # that decision in the same evidence that drove this candidate.
         result = read(evidence / "report.json")

@@ -1,6 +1,6 @@
 ---
 name: r6-cinematic
-description: Create, retarget, repair or review Roblox R6 animation from a prompt, video, images, storyboard or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, action, interaction, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
+description: Create, retarget, repair or review Roblox R6 animation from a prompt, video, images, storyboard or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, acting, locomotion, combat, dance, object interaction, sports, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
 ---
 
 # R6 Cinematic
@@ -38,6 +38,10 @@ D="$D/blocked"
 For a new folder, include `--story-text "$BEATS" --delegated "$REPLY"` with the user's actual delegation, or `--agree "$REPLY"` with their confirmation. For an existing unposed study run `block "$D" --build`. For a posed take or edited scene, work from that source. Never restart over manual work.
 
 **Repair the measurement that is wrong.** Compare the source picture with both the detected and the played point. For a single missed wrist, correct its measured centre with `"fixes":{"12":{"right_wrist":[0.35,0.14]}}` in the marks file. Retain the other joints. Recheck the frame on either side for a kink.
+
+**Direct the performance yourself.** For a measured single actor use [the playback and posing guide](references/direction.md). Watch the whole movement, identify the purpose of the action and protect the beats that already read. Run `direct "$D" --out "$REVIEW" --movie` on the blocked take. Compare real frames, tracking and played R6 blocks. Query `poses "$REVIEW" --first 20 --last 27 --part right_arm` for a specific range. When a joint bends, overlaps or changes sides, inspect an optional `--guide m11` or `--guide rtmw3d` pass. Use the original evidence to decide how to shift, turn and time the rigid blocks. A guide can be wrong. An R15 conversion is optional.
+
+**Repair only the weak passage.** In Blender MCP inspect the controls and silhouette from the shot and the side. Author a short plan for the exact drawings, then use `direct` with `--plan` and a fresh output path. Play both in Blender. Keep the better editable take, preserve the original, and repeat until the action and contact read. Check Studio playback. Record the kept path, reason, frame ranges and remaining uncertainty on resume. Automatic curve checks and model scores cannot grant visual approval.
 
 **Watch the retargeted take.** For live action and drawn people, run `--detector human --build` with the local whole-body reader when available. Use one consistent region per performance. Inspect [the playback comparison](references/refinement.md) and play the original alongside the kept take. Check the tracking first. When the wrong athlete takes over or the take misses a jump, correct the observations and block again. When a single channel is wrong, pin the good poses and repair that interval only. Verify the release, the landing and the return to balance in Blender and Studio. A lower tracking error alone cannot approve a take.
 

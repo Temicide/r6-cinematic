@@ -109,6 +109,98 @@ def guide(path):
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_motion_guide_differentiates_in_seconds_without_bridging_cuts(self):
+        from motion_evidence import rate, segment_axes, facing, JOINTS
+
+        time = np.arange(8, dtype=float) / 24
+        t = time[:, None, None]
+        v = np.concatenate([t * 2, t * 0, t * 3], axis=2)
+        v[3:] += 200.0
+        v[5] = np.nan
+        cuts = np.array([True, False, False, True, False, False, False, False])
+        vel = rate(v, time, cuts)
+        for i in (0, 1, 2, 3, 4, 6, 7):
+            np.testing.assert_allclose(vel[i, 0], [2, 0, 3], atol=1.0e-10)
+        self.assertTrue(np.isnan(vel[5]).all())
+        self.assertTrue(np.nanmax(abs(rate(vel, time, cuts))) < 1.0e-8)
+        with self.assertRaises(ValueError):
+            rate(v, time[::-1], cuts)
+        x = np.zeros((1, len(JOINTS), 3))
+        x[:, 1, 2] = 1
+        x[:, 3] = [1, 0, 1]
+        x[:, 6] = [-1, 0, 1]
+        x[:, 9, 0] = 0.5
+        x[:, 12, 0] = -0.5
+        x[:, 4] = [1, 0, 0]
+        x[:, 5] = [1, 0, -1]
+        np.testing.assert_allclose(facing(x)[0, 1], np.eye(3))
+        self.assertTrue(np.isnan(segment_axes(x)[0, 2, :, 0]).all())
+        x[:, 5] = [1, 1, 0]
+        self.assertAlmostEqual(float(np.linalg.det(segment_axes(x)[0, 2])), 1.0)
+
+    def test_explicit_keys_and_source_anchors(self):
+        from types import SimpleNamespace
+        from direct_keys import validate
+
+        info = dict(
+            pins=[3],
+            frames={
+                "4": {"method": "marks"},
+                "5": {"method": "2d", "corrected": {"hip": [0.5, 0.5]}},
+            },
+        )
+        refs = SimpleNamespace(cuts={1, 12}, sheets=[(5, 8)], aspect=1.5)
+        b = SimpleNamespace(count=15, refs=refs)
+        trial = dict(name="Reach", reason="The wrist passed a handle.", keys={"9": {"twist": 2}})
+        d = dict(
+            source="measure",
+            intent="Hold the cup.",
+            protect=[2],
+            goals=[dict(frame=9, part="right_arm", at=[0.8, 0.2])],
+            trials=[trial],
+        )
+        protect, goals, trials = validate(d, "measure", info, b)
+        np.testing.assert_allclose(goals[9, "right_arm"][0], [0.45, 0.3])
+        self.assertEqual(protect, {1, 2, 3, 4, 5, 6, 7, 8, 11, 12})
+        self.assertEqual(trials[0][2], {9: dict(twist=2.0)})
+        with self.assertRaisesRegex(ValueError, "changed"):
+            validate(d, "other", info, b)
+        for f in protect:
+            trial["keys"] = {str(f): {"lean": 4}}
+            with self.assertRaisesRegex(ValueError, "Protected"):
+                validate(d, "measure", info, b)
+        for v in (
+            dict(lean=float("nan")),
+            dict(right_arm={"direction": [0, 0, 0]}),
+            dict(travel=[0, 0, 0]),
+            dict(tilt=True),
+        ):
+            trial["keys"] = {"9": v}
+            with self.assertRaises(ValueError):
+                validate(d, "measure", info, b)
+
+    def test_optional_3d_reader_axes_and_missing_hip(self):
+        from types import SimpleNamespace
+        from depth_guide import unpack, detect
+        from motion_evidence import JOINTS
+
+        b = SimpleNamespace(count=2, refs=SimpleNamespace(aspect=1.0, cut=np.array([1, 0], bool)))
+        raw = np.zeros((2, 133, 6))
+        raw[:] = [0.5, 0.65, 280, 0.7, 0.6, 0.7]
+        raw[:, 5:7, 1] = 0.35
+        raw[:, 10, :3] = [0.8, 0.2, 350]
+        raw[1, 11:13, 3:] = 0
+        uv = np.full((2, len(JOINTS), 2), np.nan)
+        uv[:, 0] = [0, -0.15]
+        uv[:, 1] = [0, 0.15]
+        rel, img, _, scores, _ = unpack(raw, {}, b, uv, np.isfinite(uv).all(-1))
+        self.assertLess(rel[0, 5, 2], 0)
+        np.testing.assert_allclose(img[0, 5], [0.3, 0.3])
+        self.assertTrue(np.isnan(rel[1]).all())
+        self.assertTrue(np.isnan(scores[1]).all())
+        with self.assertRaises(ValueError):
+            detect(None, None, [0, 0, 1, 1])
+
     def test_measured_split_stance_is_grounded_without_widening_straight_poses(self):
         from retarget import stance
         from seating import classic_pose, sole

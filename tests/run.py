@@ -261,6 +261,108 @@ class Portable(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "journal"):
                 refine(p, "agent", 3)
 
+    @unittest.skipUnless(BLENDER, "use --blender for end-to-end art direction")
+    def test_direct_replays_and_keeps_the_untouched_take(self):
+        from direct_take import load as project, token
+        from played_arc import Playback
+
+        with tempfile.TemporaryDirectory() as x:
+            root = Path(x)
+            src = root / "start"
+            o = src / "observations"
+            o.mkdir(parents=True)
+            fixture_story(src, "Keep both feet still as the right arm drops.")
+            plan = simple(8)
+            plan["actors"]["Lead"]["keys"] = {
+                "1": {"hip": 1.94, "right_arm": [0, 0, 0], "right_arm_shift": [0, 0, 0]},
+                "4": {"right_arm_shift": [0, 0, 0]},
+                "5": {"right_arm_shift": [0.18, 0, 0]},
+                "6": {"right_arm_shift": [0, 0, 0]},
+                "8": {"right_arm": [0, 0, 0]},
+            }
+            write(src / "motion.json", plan)
+            write(
+                o / "points.json",
+                dict(
+                    role="Lead",
+                    cuts=[1],
+                    pins=[2],
+                    frames={
+                        str(f): dict(method="2d", uv={"neck": [0.5, 0.34], "hip": [0.5, 0.57]})
+                        for f in range(1, 9)
+                    },
+                ),
+            )
+            write(o / "report.json", dict(role="Lead", support="stand"))
+            p = project(src, False)
+            invoke(root, "direct", src, "--out", "inspect", "--at", 5)
+            review = root / "inspect"
+            self.assertEqual(load(review / "index.json")["source"], token(p))
+            from pose_reader import rows
+
+            seq = list(rows(review, 4, 6, ["right_arm"]))
+            self.assertEqual([s["frame"] for s in seq], [4, 5, 6])
+            self.assertIsNone(seq[1]["parts"]["right_arm"]["guide_uv"])
+            self.assertEqual(set(seq[0]["parts"]), {"right_arm"})
+            self.assertGreater(
+                seq[1]["parts"]["right_arm"]["seat"][0],
+                seq[0]["parts"]["right_arm"]["seat"][0] + 0.1,
+            )
+            with self.assertRaises(ValueError):
+                list(rows(review, 0, 8, None))
+            with np.load(review / "before.npz", allow_pickle=False) as raw:
+                a = Playback(raw, p.refs)
+            with np.load(review / "trajectory.npz", allow_pickle=False) as motion:
+                self.assertFalse(motion["valid"].any())
+                self.assertEqual(motion["played"].shape, (8, 6, 4, 4))
+                self.assertTrue(np.isnan(motion["guide_world"]).all())
+            aim = a.xy[3, 0] / [p.refs.aspect, -1.0] + 0.5
+            block = a.p[3, 2]
+            chest = a.p[3, 0]
+            seat = chest[:3, :3].T @ (block[:3, 3] + block[:3, 2] - chest[:3, 3])
+            trial = dict(
+                name="Return to socket",
+                reason="The shoulder pulls apart during the recovery.",
+                keys={
+                    "5": dict(
+                        lean=0.0,
+                        right_arm=dict(seat=seat.tolist(), direction=(-block[:3, 2]).tolist()),
+                    )
+                },
+            )
+            bad = json.loads(json.dumps(trial))
+            bad["keys"]["5"]["right_arm"]["seat"][0] += 0.6
+            d = dict(
+                source=token(p),
+                intent="The arm settles while the feet stay planted.",
+                protect=[4, 6],
+                goals=[dict(frame=5, part="right_arm", at=aim.tolist())],
+                trials=[bad, trial],
+            )
+            write(root / "choose.json", d)
+            invoke(root, "direct", src, "--out", "review", "--plan", "choose.json")
+            out = root / "review"
+            result = load(out / "report.json")
+            self.assertEqual(result["selected"], 2, result["trials"])
+            self.assertIn("Detached block", result["trials"][0]["rejected"])
+            self.assertLess(result["kept"]["error"], 0.0001)
+            self.assertEqual(result["trials"][1]["changed_frames"], [5])
+            self.assertEqual(load(src / "motion.json"), plan)
+            self.assertTrue((out / "take/best.blend").is_file())
+            self.assertNotEqual(token(project(out / "take", False)), d["source"])
+            invoke(
+                root,
+                "direct",
+                out / "take",
+                "--out",
+                "bad",
+                "--plan",
+                "choose.json",
+                fail="Stale direction",
+            )
+            self.assertFalse((root / "bad").exists())
+            invoke(root, "direct", src, "--out", "review", fail="new review folder")
+
     def test_split_stance_matches_the_replayed_feet(self):
         from body import Actor
         from seating import classic_pose

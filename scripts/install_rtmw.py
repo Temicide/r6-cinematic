@@ -20,6 +20,7 @@ class Weight:
     filename: str
     size: int
     sha: str
+    subfolder: str = ""
 
     def location(self):
         return (
@@ -45,6 +46,15 @@ POSE = Weight(
     "rtmw-x_384x288_fp16.onnx",
     184493423,
     "957ddb5ed34576593a918b3e514003ab9cc85d037309b9a23d9e0209530e98ed",
+)
+DEPTH = Weight(
+    "RTMW3D-x",
+    "Soykaf/RTMW3D-x",
+    "a4f0d54c52ee44ee4e1dda1936d714490c6234d2",
+    "rtmw3d-x_8xb64_cocktail14-384x288-b0a0eab7_20240626.onnx",
+    369330857,
+    "4a289c0e99d47eb595e99679d9d4a2d1def1b4241f9adcbafba44b9ff585ebcd",
+    "onnx/",
 )
 PEOPLE = Weight(
     "YOLOX-s",
@@ -85,7 +95,11 @@ def store(stream, path, weight=POSE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument(
+        "--depth", action="store_true", help="Select the optional 369 MB 3D guide for the animator."
+    )
+    model.add_argument(
         "--people",
         action="store_true",
         help="Select the additional 36 MB YOLOX-s person locator. The pose reader is still required.",
@@ -99,7 +113,7 @@ def main():
         help="Fetch the selected Apache-2.0 file only (default is the 184 MB RTMW-x pose model)",
     )
     args = parser.parse_args()
-    weight = PEOPLE if args.people else POSE
+    weight = DEPTH if args.depth else PEOPLE if args.people else POSE
     path = weight.location()
     if args.status:
         print(
@@ -118,9 +132,7 @@ def main():
             with args.file.expanduser().open("rb") as stream:
                 store(stream, path, weight)
         else:
-            url = (
-                f"https://huggingface.co/{weight.repo}/resolve/{weight.revision}/{weight.filename}"
-            )
+            url = f"https://huggingface.co/{weight.repo}/resolve/{weight.revision}/{weight.subfolder}{weight.filename}"
             print(f"Fetching {weight.model} from {url}")
             with urllib.request.urlopen(url, timeout=90) as stream:
                 store(stream, path, weight)

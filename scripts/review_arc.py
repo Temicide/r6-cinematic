@@ -16,7 +16,7 @@ COLORS = [
 FACES = [np.flatnonzero(SIGNS[:, j] == v)[[0, 1, 3, 2]] for j in range(3) for v in (-1, 1)]
 
 
-def picture(b, i, width, height):
+def picture(b, i, width, height, annotate=True):
     img = np.full((height, width, 3), (34, 30, 26), np.uint8)
     p = b.p[i]
     pts = (SIGNS[None] * HALVES[:, None]) @ p[:, :3, :3].transpose(0, 2, 1) + p[:, None, :3, 3]
@@ -38,6 +38,8 @@ def picture(b, i, width, height):
         )
         cv2.fillConvexPoly(img, poly, col, cv2.LINE_AA)
         cv2.polylines(img, [poly], True, (55, 48, 41), 1, cv2.LINE_AA)
+    if not annotate:
+        return img
     for j in np.flatnonzero(b.refs.seen[i]):
         dst = px(b.refs.target[i, j])
         tip = px(b.xy[i, j])

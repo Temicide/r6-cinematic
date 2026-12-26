@@ -31,7 +31,7 @@ def sha(path):
 
 
 class Project:
-    """The Classic adapter only passes trusted arguments directly from candidate.build."""
+    """Only probe a freshly generated scene matching the same local numeric controls."""
 
     def __init__(self, folder, scene=None):
         self.folder = folder.resolve()
@@ -83,7 +83,7 @@ class Project:
             import candidate
 
             (folder / self.file).write_text(candidate.script(**plan), encoding="utf8")
-            issues = []
+            issues = 0
             blend = folder / "played.blend"
         else:
             from take import Take
@@ -241,6 +241,7 @@ def refine(project, mode="agent", rounds=6, learned=None, box=(0.0, 0.0, 1.0, 1.
         log.rename(root)
         if best is not base:
             os.replace(best.folder / project.file, folder / project.file)
+            project.plan = plan
         return report
 
 
@@ -273,6 +274,8 @@ def finish(folder, opts, plan, observed, notes):
         from reference_block import box_arg
 
         report = refine(project, mode, getattr(opts, "rounds", 6), reader, box_arg(opts.box))
+        if project.classic:
+            plan["editable"] = project.plan
         notes.append(
             f"Playback retained {report['accepted']} of {len(report['trials'])} proposed edits. Review refinement/report.json and the matched frames."
         )

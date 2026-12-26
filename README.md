@@ -74,6 +74,17 @@ python scripts/r6.py block work/serve --detector human --build --out work/serve/
 
 Open `comparison.jpg`, `report.json` and `best.blend` under the new take's refinement folder. The [agent pass](references/refinement.md) measures Blender playback, tries bounded curve edits and keeps a rollback copy. Compare with `--refinement off`. M11 retargeting and M12 repair are optional experiments. See [tests on volleyball and animation](references/human-benchmark.md) and the [point tracker comparison](references/trackers.md) for the cases that still need attention.
 
+### Direct the performance
+
+After blocking a single actor, [inspect the motion and edit a short passage](references/direction.md). The local tools pair the reference with Blender playback, expose frame-accurate measurements, and compare new posing decisions on separate takes. The animator or a connected agent chooses the poses. Keep private footage and review output outside the repository.
+
+```sh
+python scripts/r6.py direct work/serve/take-01 --out work/read-01 --movie
+python scripts/r6.py poses work/read-01 --first 5 --last 8 --part right_arm
+```
+
+You can compare an optional articulated M11 or RTMW3D guide on the same take. The tool works without an R15 rig. A known [contact repair](references/direction.md#what-one-difficult-development-shot-showed) improved the strike with a small tradeoff in wrist smoothness.
+
 ## Install as a skill
 
 Clone into a fresh `~/.agents/skills/r6-cinematic` folder for personal use, or a project's `.agents/skills/r6-cinematic` folder for that project. Do not overwrite a customised installation. Install the requirements in a virtual environment in that checkout, or point `R6_PYTHON` at a prepared Python interpreter. Use `$r6-cinematic` with a brief, references and a destination rig. The entry point is [SKILL.md](SKILL.md). The CLI also runs on its own.
