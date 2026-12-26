@@ -1283,14 +1283,58 @@ assert s.camera.get('r6_shot')==1
             self.assertEqual(stats["betweenPoseChecks"], 17 * 18)
             self.assertLess(stats["maxBetweenDifference"], 0.0001)
 
+    def test_correct_a_single_visible_landmark(self):
+        from benchmark import input_frames
+
+        folder = self.work / "patch-source"
+        input_frames(folder, "greeting")
+        # F2 lies between sparse samples. Force a pin inside an otherwise
+        # identical exposure. Retain the untouched actor and the original image.
+        for f in (2, 3):
+            shutil.copyfile(folder / "ref/0001.jpg", folder / f"ref/{f:04d}.jpg")
+        change = self.work / "selected.json"
+        change.write_text(json.dumps({"fixes": {"2": {"right_wrist": [0.39, 0.59]}}}))
+        base = ("block", folder, "--view", "front", "--detector", "r6", "--marks", change)
+        invoke(self.work, *base, "--every", "6")
+        evidence = load(folder / "blocked/observations/points.json")
+        row = evidence["frames"]["2"]
+        self.assertEqual(row["uv"]["right_wrist"], [0.39, 0.59])
+        self.assertIn("left_wrist", row["uv"])
+        self.assertNotEqual(row["corrected"]["right_wrist"], [0.39, 0.59])
+        self.assertEqual(row["method"], "r6")
+        self.assertIn(2, evidence["pins"])
+        other = self.work / "full"
+        invoke(self.work, *base, "--out", other)
+        holds = load(other / "observations/points.json")["holds"]
+        self.assertIn([2, 3], holds)
+        self.assertNotIn([1, 3], holds)
+        self.assertIn("2", load(other / "motion.json")["actors"]["Lead"]["keys"])
+        change.write_text(json.dumps({"fixes": {"2": {"right_ankle": [0.45, 0.82]}}}))
+        invoke(
+            self.work,
+            *base,
+            "--support",
+            "stand",
+            "--out",
+            self.work / "conflict",
+            fail="would erase",
+        )
+        self.assertFalse((self.work / "conflict").exists())
+
     def test_support_from_pixels(self):
         from benchmark import run
 
-        for name in ("walk", "stop", "dash"):
+        for name in ("walk", "stop", "dash", "point"):
             folder = self.work / name
             result = run(name, folder, automatic=True)
             self.assertEqual(result["errors"], 0)
             self.assertGreaterEqual(len(result["contacts"]), 2)
+            timing = result["support_timing"]
+            self.assertLessEqual(len(timing["extra"]), 2, timing)
+            self.assertLessEqual(len(timing["missed"]), 1, timing)
+            if name == "point":
+                self.assertFalse(timing["extra"])
+                self.assertFalse(timing["missed"])
             for load_window in result["contacts"]:
                 self.assertLess(load_window["drift"], 0.018, load_window)
                 self.assertLess(load_window["floor"], 0.005, load_window)

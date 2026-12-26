@@ -32,6 +32,8 @@ The current benchmark also tests world motion on the walk, dash and braking cont
 
 The earlier walk recovered the pose in the picture but slid 2.23 studs during the first right-foot support. In the revised test, all twelve source windows across the three clips stayed within 0.001 stud on whole frames, without camera, speed or support hints. The tests also rebuild the exported joint transforms between keys. Check the input clocks separately. A stationary foot over a longer interval than the reference can score zero drift during the measured support but leave the ground late.
 
+The lunge control adds a stationary rear foot and three shorter prints. Read `support_timing` in the JSON for matched, missing and extra foot ticks, counted separately per leg. The full-rate regression checks all 85 original foot ticks on the lunge, including each release. The control also has a prop in the picture. Its motion is excluded from the recovered single-actor take.
+
 ## What else to inspect
 
 - Match the visible motion in real time, then inspect the contact on the preceding and following frames. Confirm that the camera never covers up a wrong turn or early handoff.

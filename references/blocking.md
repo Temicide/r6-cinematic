@@ -36,6 +36,8 @@ To use [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solution
 
 For walking and running, use every frame. Auto support looks for alternating, low, sustained sweeps of the legs across the hip. On a clear side view it can estimate ground prints and the hip path. A rolling leg loads the rear edge, passes through a flat sole, then pushes off the front edge. Watch the free leg for a premature landing. Check the entire move with a locked grid too.
 
+For a lunge, look for one stationary heel and a change of stance width as the hips follow the advancing foot. The reader can infer a long rear print and the shorter load windows of the stepping foot across a side-view cut. Check that the forward leg clears the floor as it returns. A held kick, a camera circling the actor or a cropped ankle can make this ambiguous. Confirm the pause and the body weight on the step before retaining the print.
+
 When the hips stay near the same place in the picture and the feet alternate, the solver can infer a following camera and approximately constant root speed. With visible displacement it estimates travel from the hip path. A treadmill, a backward step, a moving platform and a moving lens can look similar. These are estimates in stage studs. Check the direction and actual speed against the reference. Preserve the controller's speed if the game sets it.
 
 - Inspect the first and last ticks in each `plants` row in `observations/report.json`. Check `flights` separately. The load windows can begin or end a frame early even with low drift. A missed, cropped or cut-off swing can leave gaps.
@@ -79,6 +81,7 @@ Use one-based delivery ticks. The picture origin is the top left. Each point is 
 
 | Entry | Meaning |
 | --- | --- |
+| `"fixes": {"12":{"right_wrist":[0.35,0.14]}}` | Correct a visible joint within a detected or tracked pose and preserve the other observations. |
 | `"cuts": [16,42]` | First frame of each new shot. Replaces guessed boundaries. Frame 1 is implicit. |
 | `"views": {"16":"right"}` | Side for the shot starting at F16. Other shots use the global view. |
 | `"panels": [1,12,24]` | One tick for each still, strictly increasing. The original video clock stays intact. |
@@ -87,6 +90,14 @@ Use one-based delivery ticks. The picture origin is the top left. Each point is 
 | `"actions"` | A named cue needs an observed frame. An optional `focus` checks an arm tip, leg tip or head in the played picture. Tolerance is a fraction of picture height. |
 | `"plants": [{"part":"left_leg","at":[-0.54,0],"from":1,"to":8,"yaw":0,"blend":2}]` | World print in local stage studs. Hold from F1 through F8. Use a short blend into or away from it. |
 | `"flights": [{"from":8,"to":20,"height":2.4}]` | Last supported and first landed ticks. Arc height is above their centre-to-centre line. Only the interior is airborne. |
+
+### Repair a single joint
+
+Compare the tip of the played block with the picture first. A bad detector point can be farther from the real hand than the played motion. Measure the centre of the visible end face. Use `fixes` with any of `hip`, `neck`, `head`, `crown`, or an actor-side joint such as `left_shoulder`, `left_elbow`, `left_wrist`, `right_hip`, `right_knee` or `right_ankle`. Keep a two-number correction to preserve estimated depth. Give a third coordinate for a depth you know, measured from the central hip towards the camera in picture heights.
+
+Each corrected drawing gets a timing pin, even with `--every`. The original measurement remains under `corrected` in `observations/points.json`. A null value marks a newly supplied point. Check nearby frames for a kink in the arc. A correction inside an automatic hold starts a fresh drawing. Move an explicit hold boundary if it would cover the correction.
+
+Use a full drawing under `frames` when the reader missed the whole pose. Keep `fixes` on separate ticks and use `--assist` when combining full drawings with automatic detection. A leg correction disables automatic prints so the foot stays editable. Declare any known contact intervals separately. The solver still applies stock lengths, seating, explicit ground constraints and camera fitting. Verify the played result after a correction.
 
 - A marks file that contains only actions, timing or support leaves detection on. With manual poses, use `--assist` for additional detections. Use `--track` for short two-way optical flow between marked frames. Marked frames win. Protect a change of shot with a cut.
 - Give stationary feet or specific prints and flights, never both for the same interval. Keep a translating actor on a consistent world floor. Add an explicit first free pose after a grab. A named event does not establish contact.

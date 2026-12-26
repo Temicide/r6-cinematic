@@ -458,10 +458,27 @@ def reframes(rows, cuts, ratio):
         if f - 1 not in deltas or f + 1 not in deltas:
             continue
         span = np.linalg.norm(step)
-        if span < 0.095 or span < 3.8 * max(
-            np.linalg.norm(deltas[f - 1]), np.linalg.norm(deltas[f + 1])
-        ):
+        if span < 0.095:
             continue
+        neighbours = np.array([deltas[f - 1], deltas[f + 1]])
+        if span < 3.8 * np.max(np.linalg.norm(neighbours, axis=1)):
+            # The actor may carry momentum across an edit. Test for
+            # a sudden reframe on the other axis, corroborated by a
+            # lasting change in the size of the torso.
+            axis = int(np.argmax(abs(step)))
+            if abs(step[axis]) < max(0.091, 4.2 * np.max(abs(neighbours[:, axis]))):
+                continue
+
+            def size(tick):
+                p = rows[tick]["uv"]
+                return np.linalg.norm((p["neck"] - p["hip"]) * [ratio, 1.0])
+
+            before = np.mean([size(f - 2), size(f - 1)])
+            after = np.mean([size(f), size(f + 1)])
+            if abs(after - before) < 0.075 * max(before, after):
+                continue
+            if abs(np.median(motion(f - 2, f + 1), axis=0)[axis]) < 0.76 * abs(step[axis]):
+                continue
         if min(step @ (v / span) for v in motion(f - 1, f)[:2]) < 0.52 * span:
             continue
         if np.median(motion(f - 1, f) @ step) < 0.72 * span * span:

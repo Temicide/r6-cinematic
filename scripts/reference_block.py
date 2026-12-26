@@ -117,6 +117,7 @@ def observations(plan, paths, marks, opts):
     n = plan["frames"]
     unknown = set(marks) - {
         "frames",
+        "fixes",
         "panels",
         "pins",
         "cuts",
@@ -148,6 +149,12 @@ def observations(plan, paths, marks, opts):
     manual = {frame(f, n, "mark"): values for f, values in marks.get("frames", {}).items()}
     if set(manual) - set(paths):
         raise ValueError("Mark a delivery frame where a source panel exists. Check panels.")
+    from revise_points import parse, apply
+
+    fixes = parse(marks, n, paths, manual)
+    if fixes and manual and not (opts.assist or opts.track):
+        raise ValueError("Use --assist to correct detected points alongside complete frames")
+    pins.update(fixes)
     if not isinstance(marks.get("views", {}), dict):
         raise ValueError("views needs one camera side per cut frame")
     from view_hints import lens_hints, reorient
@@ -267,6 +274,7 @@ def observations(plan, paths, marks, opts):
         reorient(
             rows, cuts, lenses, float(np.median(list(ratios.values()))), plan["clip"] and not manual
         )
+    apply(rows, fixes, ratios)
     return rows, rejected, cuts, pins, set(manual), ratios
 
 
@@ -276,6 +284,7 @@ def facts(rows):
             method=d["method"],
             detector=d.get("detector", d["method"]),
             reassigned=d.get("reassigned", []),
+            corrected=d.get("corrected", {}),
             hint=d.get("hint", "auto"),
             crops=d.get("views", 1),
             inferred={k: v.round(7).tolist() for k, v in d.get("inferred", {}).items()},
@@ -364,6 +373,7 @@ def solve(opts):
         raise ValueError("Study needs integer fps in 1..120")
     plan["tripod"] = opts.tripod or opts.travel
     paths, panels = schedule(src, plan, opts, marks)
+    leg_fix = False
     if opts.recording:
         from recorded_motion import measure
 
@@ -378,6 +388,17 @@ def solve(opts):
 
         plan["holds"] = detect_holds(plan, paths, observed, marks, cuts, pins, manual, opts.every)
         plan["hold_camera"] = "holds" not in marks
+        leg_fix = any(
+            k.endswith(("_hip", "_knee", "_ankle"))
+            for row in observed.values()
+            for k in row.get("corrected", {})
+        )
+        if leg_fix:
+            if support == "stand":
+                raise ValueError(
+                    "A fixed stance would erase a corrected leg. Choose free support or correct the footprint."
+                )
+            support = "free"
         plan["foot_analysis"] = support == "auto" and "plants" not in marks and not manual
         if plan["plants"] or plan["flights"] or opts.travel:
             support = "free"
@@ -405,6 +426,14 @@ def solve(opts):
             write(evidence / "marks.json", marks)
         try:
             notes = coverage(observed, cuts, n, plan["fps"], pins, plan["clip"])
+            if fixes := sorted(f for f, d in observed.items() if d.get("corrected")):
+                notes.append(
+                    f"Applied point corrections on frames {fixes}. Compare the original coordinates under corrected in observations/points.json."
+                )
+                if leg_fix:
+                    notes.append(
+                        "Automatic ground prints disabled to keep the leg corrections. Verify the floor and mark the load windows."
+                    )
             if plan.get("holds"):
                 origin = "Declared" if "holds" in marks else "Detected"
                 notes.append(

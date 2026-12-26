@@ -317,6 +317,11 @@ def solve(observed, samples, cuts, plan, pins, classic):
     """Infer each shot independently. A cut alone cannot create a step."""
     if not plan.get("clip") or plan.get("plants") or plan.get("flights"):
         return []
+    if not plan.get("holds"):
+        from brace import solve as brace
+
+        if fixed := brace(observed, samples, cuts, plan, pins, classic):
+            return fixed
     notes = []
     origin = np.zeros(3)
     key = "move" if classic else "travel"

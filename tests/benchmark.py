@@ -142,6 +142,22 @@ def supports(source, actual):
     return loads
 
 
+def contact_timing(windows, actual):
+    """Count the ticks spent on the wrong side of a planted-to-free transition."""
+    if not windows:
+        return None
+    source = {(v["part"], f) for v in windows for f in range(v["first"], v["last"] + 1)}
+    actor = next(iter(actual.actors.values()))
+    inferred = {(leg, f) for leg, a, b, _, _ in actor.plants for f in range(a, b + 1)}
+    inferred.update((leg, f) for leg in actor.fixed for f in range(1, actual.n + 1))
+    return dict(
+        expected=len(source),
+        matched=len(source & inferred),
+        missed=sorted(source - inferred),
+        extra=sorted(inferred - source),
+    )
+
+
 def run(name, folder, automatic=False):
     src = input_frames(folder, name)
     flags = [] if automatic else CASES[name]
@@ -170,11 +186,13 @@ def run(name, folder, automatic=False):
             frame=int(gap.argmax() + 1),
             step90=float(np.percentile(step[valid], 90)) if valid else None,
         )
+    contacts = supports(src, actual)
     return dict(
         frames=src.n,
         observations=len(observed["frames"]),
         flags=flags,
-        contacts=supports(src, actual),
+        contacts=contacts,
+        support_timing=contact_timing(contacts, actual),
         parts=stats,
         errors=qa["errors"],
         warnings=qa["warnings"],
@@ -225,6 +243,10 @@ def main():
             floor = max(row["floor"] for row in contacts)
             print(
                 f"{name:<10}  {len(contacts)} source supports, max pivot drift {drift:.5f}, sole height error {floor:.5f} studs"
+            )
+            clock = r["support_timing"]
+            print(
+                f"            {clock['matched']}/{clock['expected']} loaded ticks, {len(clock['extra'])} extra ticks"
             )
     if args.out:
         with args.out.open("x", encoding="utf8") as out:

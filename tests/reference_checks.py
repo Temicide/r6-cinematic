@@ -235,6 +235,23 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(reframes(rows, [1], 16 / 9), [9])
         self.assertEqual(reframes(rows, [1, 9], 16 / 9), [])
 
+    def test_reframe_during_lateral_action(self):
+        from landmarks import reframes
+
+        rows = {i: drawing(sketch(), 16 / 9, "front", str(i)) for i in range(1, 15)}
+        for f, d in rows.items():
+            for uv in d["uv"].values():
+                uv[0] += (f - 7) * 0.028
+                if f >= 8:
+                    uv[1] -= 0.13
+        # Translation at constant scale is still a possible jump.
+        self.assertEqual(reframes(rows, [1], 16 / 9), [])
+        for f, d in rows.items():
+            if f >= 8:
+                for uv in d["uv"].values():
+                    uv[1] = 0.46 + (uv[1] - 0.46) * 1.12
+        self.assertEqual(reframes(rows, [1], 16 / 9), [8])
+
     def test_blank_frame_abstention(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / "empty.png"
@@ -359,6 +376,91 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(set(rows), {1, 4, 5, 6, 7, 8})
             self.assertEqual(observe_mock.call_count, 4)
             np.testing.assert_allclose(rows[8]["uv"]["right_wrist"], [0.26, 0.4])
+
+    def test_individual_landmarks_after_lens_correction(self):
+        from reference_block import facts
+        from revise_points import parse, apply
+        from view_hints import basis, reorient
+
+        ratio = 16 / 9
+        row = drawing(sketch(), ratio, "front", "sample", manual=False)
+        rows = {3: row}
+        reorient(rows, [1], {1: {"bank": 24, "yaw": -31, "pitch": 15}}, ratio, False)
+        for name in row["xyz"]:
+            row["xyz"][name] *= 2.8
+        xyz = {k: v.copy() for k, v in row["xyz"].items()}
+        row["inferred"] = {"left_wrist": row["xyz"].pop("left_wrist")}
+        row["confidence"] = {"left_wrist": 0.08}
+        row["uv"].pop("left_wrist")
+        fixes = {
+            "3": {
+                "right_wrist": [0.4, 0.55],
+                "left_wrist": [0.66, 0.61, 0.07],
+                "right_elbow": [0.36, 0.48],
+            }
+        }
+        pts = parse({"fixes": fixes}, 4, {3: None}, {})
+        apply(rows, pts, {3: ratio})
+        self.assertEqual(facts(rows)["3"]["corrected"]["right_wrist"], [0.38, 0.58])
+        self.assertIsNone(row["corrected"]["left_wrist"])
+        self.assertNotIn("left_wrist", row["inferred"])
+        self.assertNotIn("left_wrist", row["confidence"])
+        self.assertNotIn("right_arm", row["rigid"])
+        self.assertIn("left_arm", row["rigid"])
+        np.testing.assert_array_equal(row["xyz"]["neck"], xyz["neck"])
+        axes = basis(-31, 15, 24)
+        np.testing.assert_allclose(
+            axes @ (row["xyz"]["right_wrist"] - xyz["right_wrist"]),
+            np.array([0.02 * ratio, 0.03, 0]) * 2.8,
+            atol=1e-8,
+        )
+        self.assertAlmostEqual(axes[2] @ (row["xyz"]["left_wrist"] - xyz["hip"]), 0.07 * 2.8)
+        # Preserve an existing perspective reconstruction if a point is entered unchanged.
+        row["xyz"]["head"] += np.array([0.11, -0.15, 0.07])
+        before = row["xyz"]["head"].copy()
+        apply(rows, {3: {"head": row["uv"]["head"]}}, {3: ratio})
+        np.testing.assert_array_equal(before, row["xyz"]["head"])
+
+    def test_invalid_correction_never_synthesizes_a_detection(self):
+        from revise_points import parse, apply
+
+        for data in (
+            [],
+            {"1": []},
+            {"1": {}},
+            {"-1": {"hip": [0.2, 0.3]}},
+            {"2": {"left_wrist": [0.3, 0.3]}},
+            {"1": {"leg": [0, 1]}},
+            {"1": {"nose": [0.5, 0.3]}},
+            {"1": {"right_wrist": [0.1, 1.2]}},
+            {"1": {"neck": [0.1, 0.3, False]}},
+            {"1": {"head": [0.4, 0.3, float("nan")]}},
+        ):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                parse({"fixes": data}, 2, {1: "image"}, {})
+        corrections = {"fixes": {"1": {"left_wrist": [0.1, 0.2]}}}
+        with self.assertRaises(ValueError):
+            parse(corrections, 1, {1: "image"}, {1: sketch()})
+        with self.assertRaisesRegex(ValueError, "no detected pose"):
+            apply({}, parse(corrections, 1, {1: "image"}, {}), {1: 1.0})
+
+    def test_no_automatic_lunge_from_kick_or_overreach(self):
+        from brace import solve, quiet
+
+        # A continuous arc does not establish a second load window.
+        arc = np.sin(np.linspace(0, np.pi, 16)) * 2.1
+        self.assertLess(len(quiet(arc, 4)), 3)
+        # Even a convincing transfer must not mutate a candidate on overreach.
+        observed = {i: {} for i in range(1, 17)}
+        plan = {"plants": [], "fps": 24}
+        readings = np.zeros((2, 16))
+        spans = [(0, 3, 0.0), (6, 9, 2.38), (12, 15, 0.0)]
+        with (
+            patch("brace.anchor", return_value=(0, readings[0], spans)),
+            patch("walk_fit.readings", return_value=(readings, readings)),
+        ):
+            self.assertFalse(solve(observed, {}, [1], plan, set(), False))
+        self.assertFalse(plan["plants"])
 
     def test_camera_guide_rotates_space_only(self):
         from view_hints import basis, lens_hints, reorient
