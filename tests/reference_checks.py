@@ -177,6 +177,45 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "roll"):
             intervals({"plants": [dict(row, roll=1)]}, 8)
 
+    def test_late_swing_is_not_a_contact(self):
+        from walk_fit import trimmed_runs
+
+        toe = np.array([[1.08, 1.22, 0.96, 0.48, -0.10, -0.83, -1.59]])
+        floor = np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 0.01, 0.28]])
+        window = trimmed_runs(toe, floor, 1)
+        self.assertEqual([e[:3] for e in window], [(2, 5, 0)])
+        self.assertEqual(trimmed_runs(toe, floor + 0.22, 1), [])
+
+    def test_crop_batch_preserves_original_coordinates(self):
+        from screen_pose import multiple, predict, variations
+
+        net = load()
+        image = np.random.default_rng(772).integers(0, 256, (122, 183, 3), dtype=np.uint8)
+        box = np.array([0.25, 0.08, 0.75, 0.92])
+        moves = [(0, 0, 1, 0), (0.06, -0.03, 0.91, 17), (-0.04, 0.03, 1.12, -28)]
+        batch = multiple(net, *variations(image, box, "right", moves))
+        self.assertEqual(len(batch), len(moves))
+        for (x, y, scale, roll), values in zip(moves, batch):
+            window = box + np.tile([0.5 * x, 0.84 * y], 2)
+            for value, truth in zip(values, predict(net, image, window, "right", scale, roll)):
+                np.testing.assert_allclose(value, truth, rtol=1e-4, atol=2e-5)
+
+    def test_passing_detector_needs_a_complete_alternation(self):
+        from stride_reader import alternating
+
+        ticks = list(range(1, 13))
+        rows = {f: drawing(sketch(), 16 / 9, "right", str(f)) for f in ticks}
+        self.assertFalse(alternating(rows, ticks, 16 / 9))
+        for f, v in rows.items():
+            v["angle"] = (90, 0)
+            step = 0.14 * np.cos(2 * np.pi * (f - 1) / 12)
+            for sign, side in ((1, "left"), (-1, "right")):
+                v["uv"][side + "_ankle"] = np.array([0.5 + sign * step, 0.90])
+        self.assertTrue(alternating(rows, ticks, 16 / 9))
+        self.assertFalse(alternating(rows, ticks[:-1], 16 / 9))
+        rows[6]["turn"] = True
+        self.assertFalse(alternating(rows, ticks, 16 / 9))
+
     def test_alternate_support_or_skip(self):
         from walk_fit import choose
 

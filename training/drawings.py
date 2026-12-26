@@ -123,7 +123,12 @@ def poses(rng, n, varied=False):
 
 
 def project(rng, n, varied=False):
-    p, m = poses(rng, n, varied)
+    if varied == "stride":
+        from running import action
+
+        p, m = action(rng, n)
+    else:
+        p, m = poses(rng, n, varied)
     # The camera quadrant is an optional input, not the exact lens.
     quadrant = rng.choice([0, 90, 180, -90], n, p=[0.42, 0.2, 0.19, 0.19])
     yaw = np.deg2rad(quadrant + rng.uniform(-47, 47, n))
@@ -133,13 +138,19 @@ def project(rng, n, varied=False):
         if varied == "uniform":
             yaw = np.deg2rad(quadrant + rng.uniform(-60, 60, n))
             pitch = np.deg2rad(rng.uniform(-15, 49, n))
+    if varied == "stride":
+        quadrant = rng.choice([0, 90, 180, -90], n, p=[0.10, 0.42, 0.06, 0.42])
+        yaw = np.deg2rad(
+            quadrant + np.where(rng.random(n) < 0.25, rng.normal(0, 7, n), rng.uniform(-48, 48, n))
+        )
+        pitch = np.deg2rad(rng.uniform(-14, 28, n))
     distance = rng.uniform(7.5, 26, n)
     back = np.stack([np.sin(yaw) * np.cos(pitch), np.cos(yaw) * np.cos(pitch), np.sin(pitch)], 1)
     right = np.stack([-np.cos(yaw), np.sin(yaw), np.zeros(n)], 1)
     up = np.cross(back, right)
     axes = np.stack([right, up, back], 2)
     if varied:
-        axes = axes @ spin(2, rng.normal(0, 6, n))
+        axes = axes @ spin(2, rng.normal(0, 3.6 if varied == "stride" else 6, n))
     landmarks = np.stack(
         [
             -m[:, 0, :, 2],
@@ -164,7 +175,7 @@ def project(rng, n, varied=False):
     jitter = rng.uniform(-1, 1, (n, 2)) * np.maximum(0.03, 0.46 - 0.48 * size[:, None])
     if varied:
         jitter += rng.normal(0, 0.066, (n, 2))
-        if varied == "uniform":
+        if varied in ("uniform", "stride"):
             size = rng.uniform(0.48, 1.06, n)
             jitter = rng.uniform(-1, 1, (n, 2)) * np.maximum(0.045, 0.48 - 0.46 * size[:, None])
     scale = size / np.max(hi - lo, axis=1)
@@ -194,12 +205,12 @@ def draw(rng, n, varied=False):
     shades[:, 1] = rng.integers(80, 246, (n, 1, 3))
     shades[:, 3] = shades[:, 2]
     shades[:, 5] = shades[:, 4]
-    mask = rng.random(n) < 0.64
+    mask = rng.random(n) < (0.9 if varied == "stride" else 0.64)
     colours = np.tile(shades, (1, 1, 6, 1))
     colours[mask, 2:] = PALETTE
     colours[mask, 0] = PALETTE
     if varied:
-        uniform = rng.random(n) < 0.66
+        uniform = rng.random(n) < (0.30 if varied == "stride" else 0.66)
         base = rng.integers(13, 216, (n, 1, 1, 3))
         dark = rng.random(n) < 0.5
         base[dark] = rng.integers(9, 62, (dark.sum(), 1, 1, 3))
@@ -222,7 +233,7 @@ def draw(rng, n, varied=False):
         # Rough hair and side tufts share the head's colour family. These
         # are only 2D distractors on a synthetic image.
         hair = rng.integers(9, 253, (n, 3)).tolist()
-        adorn = rng.random(n) < 0.58
+        adorn = rng.random(n) < (0.32 if varied == "stride" else 0.58)
         contour = rng.uniform(0.72, 1.35, (n, 8, 1))
         top = xy[:, 1, 1::2].mean(axis=1, keepdims=True)
         tuft = np.rint(top + contour * (xy[:, 1] - top) * [1.23, 0.67]).astype("i")

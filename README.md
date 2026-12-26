@@ -82,6 +82,7 @@ Rigs, games and source footage are separate from this project. The default relea
 python scripts/r6.py test
 python scripts/r6.py test --blender
 python tests/benchmark.py greeting stop groove walk dash point trick flip
+python tests/view_sweep.py --out views.json
 ```
 
 The Blender tests require the stock master. See the [benchmark and limits](references/benchmark.md), [training code](training/README.md), [motion format](references/motion.md), [posing](references/decisions.md), [timing](references/timing.md) and [camera](references/camera.md) guides.

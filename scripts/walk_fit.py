@@ -58,7 +58,57 @@ def contact_runs(d, z, direction):
     return sorted(intervals)
 
 
-def choose(d, z, root, fps):
+def trimmed_runs(d, z, direction):
+    intervals = set()
+    for j, row in enumerate(direction * d):
+        low = (z[j] < 0.20) & (np.abs(row) < 1.54)
+        pairs = np.flatnonzero((row[:-1] >= 0) & (row[1:] < 0))
+        for i in pairs:
+            if not low[i] or not low[i + 1]:
+                continue
+            a, b = i, i + 1
+            while a > 0 and low[a - 1] and row[a - 1] >= row[a] - 0.145:
+                a -= 1
+            while b + 1 < len(row) and low[b + 1] and row[b + 1] <= row[b] + 0.145:
+                b += 1
+            if b - a < 2:
+                continue
+            # A fast foot can reach low in the recovery, stop, and only
+            # then load. Use the sweep through the middle of the stance to
+            # trim a late swing and the toe that is already lifting.
+            k = np.arange(a, b + 1)
+            x = k - i
+            y = row[a : b + 1]
+            # Take the contiguous pass through the hip. At high speed
+            # the toe can enter this band once on the way up, leave it
+            # at full reach and enter again when weight actually transfers.
+            keep = np.abs(y) < 1.09
+            keep[: i - a + 1] = np.logical_and.accumulate(keep[i - a :: -1])[::-1]
+            keep[i - a + 1 :] = np.logical_and.accumulate(keep[i - a + 1 :])
+            if keep.sum() < 3:
+                keep = np.ones(len(y), bool)
+            speed, at = np.polyfit(x[keep], -y[keep], 1)
+            if speed <= 0.015:
+                continue
+            err = np.abs(y + x * speed + at)
+            # Bound total movement away from the fitted support print.
+            while a < i and (err[0] > 0.23 or row[a] - row[a + 1] < -0.07):
+                a += 1
+                err = err[1:]
+            while b > i + 1 and (err[-1] > 0.23 or row[b - 1] - row[b] < -0.07):
+                b -= 1
+                err = err[:-1]
+            if b - a < 2 or min(row[a], -row[b]) < 0.11 or row[a] - row[b] < 0.96:
+                continue
+            x = np.arange(a, b + 1)
+            speed, at = np.polyfit(x, -row[a : b + 1], 1)
+            if speed <= 0.015 or np.percentile(abs(row[a : b + 1] + speed * x + at), 90) > 0.27:
+                continue
+            intervals.add((int(a), int(b), j, float(speed)))
+    return sorted(intervals)
+
+
+def choose(d, z, root, fps, trim=False):
     moving = np.ptp(root) > 1.6
     results = []
     # Short, fast sweeps can look like a backward step. In a running
@@ -71,7 +121,7 @@ def choose(d, z, root, fps):
         if len(rear) or len(front):
             bias.append(max(rear, default=0.0) - max(front, default=0.0))
     for direction in (1, -1):
-        spans = contact_runs(d, z, direction)
+        spans = (trimmed_runs if trim else contact_runs)(d, z, direction)
         if moving:
             spans = [
                 (a, b, j, v)
@@ -112,6 +162,77 @@ def choose(d, z, root, fps):
     return travel, spans
 
 
+def behind_leg(group, d, z, travel, spans, view, aspect, size, fps):
+    """Test a rolling support through a brief overlap in a three-quarter walk.
+
+    A far foot can appear to lift at the instant the near shoe covers it.
+    Require a low sweep on both legs and a matching rate of travel. Only
+    estimate the hidden part of a print. Leave the observation untouched.
+    """
+    if len(spans) < 2 or not 0.48 < abs(view[0, 0]) < 0.78 or abs(view[2, 2]) > 0.25:
+        return d, travel, spans
+    if not np.allclose(np.diff(travel), travel[1] - travel[0], atol=1e-6):
+        return d, travel, spans
+    if any(b - a < 0.3 * fps for a, b, _, _ in spans):
+        return d, travel, spans
+    slopes = np.array([-np.median(np.diff(d[j, a : b + 1])) for a, b, j, _ in spans])
+    speed = float(np.median(slopes))
+    if not 1.5 < speed * fps < 6.75 or np.max(abs(slopes - speed)) > 0.22 * speed:
+        return d, travel, spans
+    far = 1 if view[2, 0] > 0 else 0
+    overlap = np.zeros(len(group), bool)
+    for i, g in enumerate(group):
+        q = g["uv"]
+        if not {"left_ankle", "right_ankle"} <= q.keys():
+            continue
+        diff = np.abs((q["left_ankle"] - q["right_ankle"]) * [aspect, 1]) / size[i]
+        overlap[i] = diff[0] < 0.57 and diff[1] < 0.70
+    if not np.any(overlap):
+        return d, travel, spans
+    proposed = np.arange(len(group)) * speed
+    result = []
+    guide = d.copy()
+    useful = False
+    for a, b, j, rate in spans:
+        if j != far:
+            result.append((a, b, j, rate))
+            continue
+        # Fit the intercept using the visible part of the pass, before
+        # the laterally displaced shoe crosses over the trailing one.
+        valid = (~overlap[a : b + 1]) & (z[j, a : b + 1] < 0.15)
+        if valid.sum() < max(4, int(fps * 0.18)):
+            return d, travel, spans
+        anchors = (d[j] + proposed)[a : b + 1][valid]
+        at = np.median(anchors)
+        if np.ptp(anchors) > 0.35:
+            return d, travel, spans
+        # The leg can still be on the ground as the other one comes
+        # through. Do not extend beyond a symmetric, reachable step.
+        finish = b
+        while finish + 1 < len(group) and finish - b < 0.17 * fps:
+            k = finish + 1
+            if (
+                not overlap[k]
+                or not np.isfinite(d[j, k])
+                or not z[j, k] <= 0.25
+                or proposed[k] - at > min(1.28, at - proposed[a] + 0.08)
+            ):
+                break
+            finish = k
+        amend = overlap[a : finish + 1]
+        if amend.sum() > fps * 0.34:
+            return d, travel, spans
+        target = at - proposed[a : finish + 1]
+        if np.any(abs(target[amend]) > 1.40):
+            return d, travel, spans
+        guide[j, a : finish + 1][amend] = target[amend]
+        useful |= finish > b or np.max(np.abs(d[j, a : b + 1] - guide[j, a : b + 1])) > 0.25
+        result.append((a, finish, j, rate))
+    if useful:
+        return guide, proposed, result
+    return d, travel, spans
+
+
 def estimate(observed, samples, ticks, plan):
     group = [observed[f] for f in ticks]
     if len(ticks) < 10 or ticks[-1] - ticks[0] + 1 != len(ticks):
@@ -133,10 +254,15 @@ def estimate(observed, samples, ticks, plan):
         np.asarray(ticks), y, np.ones(len(y)), 1.8 * np.clip((plan["fps"] / 24) ** 4, 0.15, 90)
     )
     d, z = readings(observed, samples, ticks)
-    result = choose(d, z, root, plan["fps"])
+    brief = all(q.get("detector") == "stride" for q in group)
+    result = choose(d, z, root, plan["fps"], brief)
+    if result is None and brief:
+        result = choose(d, z, root, plan["fps"])
     if result is None:
         return None
     travel, spans = result
+    if brief:
+        d, travel, spans = behind_leg(group, d, z, travel, spans, view, aspect, size, plan["fps"])
     if np.ptp(root) <= 1.6 and plan.get("tripod"):
         return None
     prints = []

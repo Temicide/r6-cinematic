@@ -40,8 +40,8 @@ CASES = {
 PARTS = ("right_arm", "left_arm", "right_leg", "left_leg", "torso", "head")
 
 
-def input_frames(folder, name):
-    reference = Take(load(ROOT / "examples" / (name + ".json")))
+def input_frames(folder, name, source=None):
+    reference = Take(source if source is not None else load(ROOT / "examples" / (name + ".json")))
     track = record(reference)
     (folder / "ref").mkdir(parents=True)
     size = (round(360 * reference.aspect), 360)
@@ -158,8 +158,8 @@ def contact_timing(windows, actual):
     )
 
 
-def run(name, folder, automatic=False):
-    src = input_frames(folder, name)
+def run(name, folder, automatic=False, source=None):
+    src = input_frames(folder, name, source)
     flags = [] if automatic else CASES[name]
     opts = parser().parse_args(["block", str(folder), "--detector", "r6", *flags])
     with redirect_stdout(io.StringIO()):

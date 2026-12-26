@@ -30,7 +30,7 @@ def load(path=MODEL):
     return cv2.dnn.readNetFromONNX(str(path))
 
 
-def predict(net, image, box, view, scale=1.0, roll=0.0):
+def square(image, box, view, scale=1.0, roll=0.0):
     height, width = image.shape[:2]
     a, b = np.array(box, dtype=float).reshape(2, 2) * [width, height]
     span = max(b - a) * scale
@@ -54,9 +54,45 @@ def predict(net, image, box, view, scale=1.0, roll=0.0):
     data = np.empty((1, 5, SIZE, SIZE), np.float32)
     data[0, :3] = inp.transpose(2, 0, 1) / 127.5 - 1
     data[0, 3:] = clue[:, None, None]
+    return data, (corner, turn, span, width, height)
+
+
+def predict(net, image, box, view, scale=1.0, roll=0.0):
+    data, region = square(image, box, view, scale, roll)
     net.setInput(data)
     maps, bearing = net.forward(["drawings", "view"])
-    logits, depth = np.split(maps[0], 2, axis=0)
+    return decode(maps[0], bearing[0], region)
+
+
+def variations(image, roi, view, moves):
+    width, height = roi[2:] - roi[:2]
+    records = [
+        square(image, roi + np.tile([dx * width, dy * height], 2), view, scale, roll)
+        for dx, dy, scale, roll in moves
+    ]
+    return np.concatenate([data for data, _ in records]), [region for _, region in records]
+
+
+def multiple(net, batch, regions):
+    """Evaluate alternate crops together. Some OpenCV backends accept only one."""
+    try:
+        net.setInput(batch)
+        maps, bearing = net.forward(["drawings", "view"])
+        if len(maps) == len(bearing) == len(regions):
+            return [decode(m, b, r) for m, b, r in zip(maps, bearing, regions)]
+    except cv2.error:
+        pass
+    results = []
+    for i, region in enumerate(regions):
+        net.setInput(batch[i : i + 1])
+        m, b = net.forward(["drawings", "view"])
+        results.append(decode(m[0], b[0], region))
+    return results
+
+
+def decode(maps, bearing, region):
+    corner, turn, span, width, height = region
+    logits, depth = np.split(maps, 2, axis=0)
     prob = np.exp(logits - logits.max(axis=(1, 2), keepdims=True))
     prob /= prob.sum(axis=(1, 2), keepdims=True)
     top = prob.max(axis=(1, 2))
@@ -67,7 +103,7 @@ def predict(net, image, box, view, scale=1.0, roll=0.0):
     uv = (corner + pos @ turn.T * span) / [width, height]
     z = (prob * depth).sum(axis=(1, 2))
     variance = (prob * (xx**2 + yy**2)).sum(axis=(1, 2)) - (pos**2).sum(axis=1)
-    return uv, z, np.sqrt(np.maximum(0, variance)) * span / height, top, bearing[0]
+    return uv, z, np.sqrt(np.maximum(0, variance)) * span / height, top, bearing
 
 
 def crop(image, box):
@@ -345,6 +381,10 @@ def observe_shot(nets, paths, ticks, box, view, fps, ratio):
         first = next(iter(best.values()))
         tracker = first["detector"]
         redo = recover_turn(nets[tracker], paths, ticks, best, box, first["hint"], fps, ratio)
+        if tracker == "r6" and not redo:
+            from stride_reader import resample
+
+            best = resample(nets, paths, ticks, best, box, first["hint"], ratio)
         if tracker == "uniform" and not redo:
             best, errors = consensus(
                 nets[tracker], paths, ticks, best, errors, box, first["hint"], ratio, fps
@@ -378,19 +418,15 @@ VARIANTS = (
 
 def aggregate(net, image, box, view):
     roi = np.array(crop(image, box))
-    width, height = roi[2:] - roi[:2]
-    guesses = []
+    guesses = multiple(net, *variations(image, roi, view, VARIANTS))
     valid = []
-    for dx, dy, scale, roll in VARIANTS:
-        region = roi + np.tile([dx * width, dy * height], 2)
-        result = predict(net, image, region, view, scale=scale, roll=roll)
+    for result in guesses:
         bearing = result[-1]
         valid.append(
             bearing[3] > 1.35
             and np.linalg.norm(bearing[:3]) > 0.52
             and (view == "auto" or distance(angles(bearing[:3])[0], VIEW[view]) <= 60)
         )
-        guesses.append(result)
     if not any(valid):
         return None
     return guesses, valid

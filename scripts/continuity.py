@@ -59,6 +59,7 @@ def choose(rows, ticks, part, aspect, fps):
         allowed = (
             0 < len(has) < len(ticks) - 1
             and d["method"] in ("r6", "2d", "3d")
+            and not (d.get("detector") == "stride" and part == "arm")
             and all(k in p for k in (right[0], left[0], right[-1], left[-1]))
         )
         has.append((0, 1) if allowed else (0,))

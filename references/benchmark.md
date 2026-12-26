@@ -34,6 +34,17 @@ The earlier walk recovered the pose in the picture but slid 2.23 studs during th
 
 The lunge control adds a stationary rear foot and three shorter prints. Read `support_timing` in the JSON for matched, missing and extra foot ticks, counted separately per leg. The full-rate regression checks all 85 original foot ticks on the lunge, including each release. The control also has a prop in the picture. Its motion is excluded from the recovered single-actor take.
 
+## Passing hands and foot contact
+
+Run `python tests/view_sweep.py --out views.json` for a separate 48-clip stress test. Two sets of moving cameras vary height, lens, view angle, stance width, lead and speed. In some clips the arms deliberately lead on the same side as the legs. This catches a solver that switches the wrists to impose a familiar running pattern. The test hides camera transforms, individual poses and contact labels from the solver.
+
+| Reader | Walk hand | Dash hand | Walk foot | Dash foot | Loaded ticks recovered | Extra | Clips with over 0.1 stud drift |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original at `3dbe7a0` | 2.56% | 7.76% | 2.78% | 4.24% | 791/912 | 57 | 37/48 |
+| With stride reader | 1.46% | 3.94% | 1.79% | 2.49% | 897/912 | 42 | 11/48 |
+
+Each hand or foot column averages the larger of the two side medians for each clip in units of frame height. The largest tip error fell from 51.47% to 12.68%. The largest print drift fell from 2.52 to 0.38 studs. Both runs passed all hard checks, which would have missed the wrist exchange on their own. These views informed development. Longer shots, rotated costumes and fast camera changes need separate tests. Run the same two test files against the older scripts and assets to repeat the comparison.
+
 ## What else to inspect
 
 - Match the visible motion in real time, then inspect the contact on the preceding and following frames. Confirm that the camera never covers up a wrong turn or early handoff.

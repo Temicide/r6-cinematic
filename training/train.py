@@ -99,7 +99,12 @@ def main():
     p.add_argument(
         "--uniform", action="store_true", help="Fine-tune on synthetic clothed sports figures"
     )
+    p.add_argument(
+        "--stride", action="store_true", help="Synthetic alternating support and passing poses"
+    )
     opt = p.parse_args()
+    if opt.stride:
+        opt.varied = "stride"
     if opt.uniform:
         opt.varied = "uniform"
     opt.out.mkdir(exist_ok=False, parents=True)

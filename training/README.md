@@ -25,6 +25,14 @@ python training/train.py runs/uniform --resume runs/varied/last.pt --steps 22000
 
 These stages add 1,920,000 synthetic projections. The resulting ONNX file is distributed as `assets/uniform.onnx`. The base model stays available for the original block colours. A whole-shot comparison chooses the reader, then whole-pose candidates compete across the shot. Disagreement about an end cap remains visible in the evidence. The two networks share training ancestry and cannot serve as independent judges of the performance.
 
+## Reproduce the stride model
+
+The stride branch starts at the base checkpoint and draws 1,248,000 synthetic samples. The generator varies leg phase, recovery height, chest rotation and arm timing. The bundled file is `assets/stride.onnx`. At runtime this branch only runs on clear, full-rate alternating shots of a block rig.
+
+```sh
+python training/train.py runs/stride --resume runs/base/last.pt --stride --steps 26000 --batch 48 --seed 1021
+```
+
 ## Model inputs and outputs
 
 The network takes one 96 by 96 BGR image in the range −1 to 1 and two constant channels for a known camera quadrant. Both channels are zero when no side is given. A residual convolutional network estimates eleven landmark heat maps, eleven relative-depth maps, a camera direction and a figure logit. The 24 by 24 heat maps support subcell positions through a weighted average of pixel centres. Treat dispersion as a warning about ambiguous images. It is not a calibrated confidence interval.

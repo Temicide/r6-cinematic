@@ -34,6 +34,8 @@ To use [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solution
 
 ## Check motion against a fixed floor
 
+When the two feet visibly trade places twice, the stock reader can test a second model trained on passing poses. Look for `detector: stride` in the observation log. It compares five crops per model, combines the two ankle readings by heat map spread, and uses the steadier shot direction. The hands keep their measured identities across the chest. A steep orbit, missing frame or ambiguous side can leave the original reading in place. On a three-quarter walk, the solver can extend the far print through a brief overlap if the visible steps agree on speed. Verify both ends against a fixed floor grid. Extra planted frames can delay the release.
+
 For walking and running, use every frame. Auto support looks for alternating, low, sustained sweeps of the legs across the hip. On a clear side view it can estimate ground prints and the hip path. A rolling leg loads the rear edge, passes through a flat sole, then pushes off the front edge. Watch the free leg for a premature landing. Check the entire move with a locked grid too.
 
 For a lunge, look for one stationary heel and a change of stance width as the hips follow the advancing foot. The reader can infer a long rear print and the shorter load windows of the stepping foot across a side-view cut. Check that the forward leg clears the floor as it returns. A held kick, a camera circling the actor or a cropped ankle can make this ambiguous. Confirm the pause and the body weight on the step before retaining the print.
