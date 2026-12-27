@@ -120,9 +120,68 @@ def mask_observation(d, hidden):
                 d[table].pop(key, None)
 
 
+def moving_boxes(track, board, marks, paths, plan, a, b):
+    """Use the same local tracks in the source review and human tracing."""
+    from source_follow import follow, overlap, reconcile
+
+    # A competing performer's nearest anchors may bracket the trace.
+    # Include them for identity, then restrict the measurements to the requested interval.
+    shot = next(
+        (s for s in board.get("shots", []) if s["frame"] <= a <= s["end"]), {"frame": a, "end": b}
+    )
+    if b > shot["end"]:
+        raise ValueError("A moving trace cannot cross a cut")
+    bounds = [
+        m["frame"]
+        for m in marks
+        if m["who"] in board["actors"] and "box" in m and shot["frame"] <= m["frame"] <= shot["end"]
+    ]
+    first = min([a, *bounds])
+    last = max([b, *bounds])
+    selected = {f: paths[f] for f in range(first, last + 1) if f in paths}
+    if not plan["clip"] or len(selected) != last - first + 1:
+        raise ValueError("Follow moving subjects only on consecutive source frames")
+    people = {}
+    gaps = {}
+    conflicts = {}
+    who = track["who"]
+    for name in board["actors"]:
+        obs = {m["frame"]: m for m in marks if m["who"] == name and first <= m["frame"] <= last}
+        hidden = {
+            f
+            for f, m in obs.items()
+            if {"hip", "neck"} & (set(m.get("hidden", [])) | set(m.get("inferred", {})))
+        }
+        known = {f: m["box"] for f, m in obs.items() if "box" in m and f not in hidden}
+        if not known:
+            continue
+        conflicts[name] = {}
+        people[name], gaps[name] = follow(
+            selected, known, plan["fps"], hidden, conflicts=conflicts[name]
+        )
+    reconcile(people, gaps, conflicts)
+    if who not in people:
+        raise ValueError(f"Give {who} at least one visible actor box inside this shot")
+    crop = {f: v for f, v in people[who].items() if a <= f <= b}
+    missing = {f: v for f, v in gaps[who].items() if a <= f <= b}
+    for f, v in list(crop.items()):
+        for name, other in people.items():
+            if name != who and f in other and overlap(v["box"], other[f]["box"]) > 0.46:
+                if (
+                    v["basis"] == "anchor"
+                    and other[f]["basis"] == "anchor"
+                    and overlap(v["box"], other[f]["box"]) > 0.96
+                ):
+                    raise ValueError("Two roles have the same measured crop")
+                del crop[f]
+                missing[f] = f"crowded crop with {name}"
+                break
+    return crop, missing
+
+
 def actor_window(track, board, marks, paths, plan, opts):
     """A crop has no authority over off-screen actions, ownership, camera or root travel."""
-    fields(track, "who from to via view box channels required seat", "trace")
+    fields(track, "who from to via view box channels required seat follow", "trace")
     who = label(track.get("who"), "trace who")
     a, b = span(track, plan["frames"], "trace")
     if who not in board["actors"]:
@@ -160,9 +219,15 @@ def actor_window(track, board, marks, paths, plan, opts):
         track["channels"] = channels = [*channels, *derived]
     if via not in ("marks", "human"):
         raise ValueError("Use marks or human for the trace")
+    moving = track.get("follow", False)
+    if type(moving) is not bool or moving and ("box" in track or via != "human"):
+        raise ValueError(
+            "Use follow on a human trace with measured actor boxes in marks instead of a static crop"
+        )
     rect = region(track.get("box", [0, 0, 1, 1]), "box")
     if (
         via == "human"
+        and not moving
         and "box" not in track
         and sum(cut["cast"][p] not in ("out", "hidden") for p in board["actors"]) > 1
     ):
@@ -214,6 +279,12 @@ def actor_window(track, board, marks, paths, plan, opts):
         "solver_offsets": derived,
         "notes": [],
     }
+    if moving:
+        regions, lost = moving_boxes(track, board, marks, paths, plan, a, b)
+        result["follow"] = {str(k): v for k, v in regions.items()}
+        skipped.update(lost)
+        local["focus_boxes"] = {f - a + 1: v["box"] for f, v in regions.items()}
+        focus = {f: p for f, p in focus.items() if f in local["focus_boxes"]}
     if not focus or (via == "marks" and not ref["frames"]):
         result["notes"].append("No visible torso available. Retain the directed action.")
         return {}, result
@@ -223,7 +294,7 @@ def actor_window(track, board, marks, paths, plan, opts):
         world = f + a - 1
         mark = marked.get(world, {})
         if via == "human":
-            bbox = mark.get("box", rect)
+            bbox = local.get("focus_boxes", {}).get(f, mark.get("box", rect))
             uv = d["uv"]
             conflict = (
                 d.get("identity_review")
@@ -242,6 +313,8 @@ def actor_window(track, board, marks, paths, plan, opts):
                 skipped[world] = "uncertain identity or outside the selected crop"
                 continue
         hidden = set(mark.get("hidden", [])) | set(mark.get("inferred", {}))
+        if moving:
+            hidden.update(k for k, point in d["uv"].items() if not inside(point, bbox))
         if hidden & {"neck", "hip"}:
             rows.pop(f)
             skipped[world] = "torso hidden by the story breakdown"

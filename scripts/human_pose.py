@@ -130,7 +130,11 @@ def read_people(model, paths, order, camera, box, cuts=(1,), *, locked_fps=None)
             reason = "no human figure"
             for screen, world in zip(result.pose_landmarks, result.pose_world_landmarks):
                 d, reason = performer(
-                    screen, world, image.shape[1] / image.shape[0], camera(f), box
+                    screen,
+                    world,
+                    image.shape[1] / image.shape[0],
+                    camera(f),
+                    box[f] if isinstance(box, dict) else box,
                 )
                 if d is not None:
                     choices.append(d)

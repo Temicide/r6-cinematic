@@ -2383,6 +2383,7 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath('//../../polish.blend'))
 from capture_checks import CaptureTests  # noqa: F401
 from scene_checks import SceneTests  # noqa: F401
 from reel_checks import ReelTests  # noqa: F401
+from shot_checks import ShotTests  # noqa: F401
 from reference_checks import ReferenceTests, MovementTests, ContactTests, GatherTests, ActionTests  # noqa: F401
 
 if __name__ == "__main__":

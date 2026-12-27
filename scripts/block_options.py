@@ -45,6 +45,28 @@ def register(commands, ingest, portable=False):
         run.add_argument("--render", action="store_true", help="Also render a full build")
     else:
         capture.add_argument("--cast", required=True, help="Existing clean six-block .blend cast")
+    inspect = commands.add_parser(
+        "breakdown",
+        help="Read framing, shot boundaries, motion and named subject crops on the source clock",
+    )
+    inspect.add_argument("folder", help="Local clip study")
+    inspect.add_argument("--seeds", help="Optional named subjects, shot starts and measured boxes")
+    inspect.add_argument("--out", required=True, help="A fresh folder for the source review")
+    inspect.add_argument("--movie", action="store_true", help="Include silent annotated playback")
+    inspect.add_argument(
+        "--readers",
+        choices=["auto", "off"],
+        default="auto",
+        help="Use available local subject detectors",
+    )
+    inspect.add_argument(
+        "--every", type=int, help="Detector interval. Motion is always read at delivery rate."
+    )
+    ingest.add_argument(
+        "--breakdown",
+        action="store_true",
+        help="Prepare annotated shot evidence after reading the clip",
+    )
     poses = commands.add_parser(
         "poses", help="Print frame-accurate numerical readings from an existing review"
     )
@@ -215,6 +237,8 @@ def register(commands, ingest, portable=False):
 
 def prepare_story(opts):
     """Accept the user's existing decision in one invocation. Never infer it from a clip."""
+    if getattr(opts, "breakdown", False) and not getattr(opts, "clip", None):
+        raise ValueError("Use --breakdown with a clip")
     opts.build = opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False)
     fields = (
         opts.scene,

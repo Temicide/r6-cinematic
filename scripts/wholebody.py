@@ -304,7 +304,48 @@ def initial_view(frames, readings, fps):
     return best
 
 
+def focused(net, paths, order, camera, boxes, cuts):
+    """Use only the supplied per-frame windows. Never retry a missing actor in the full shot."""
+    from same_person import inconsistent
+
+    rows = {}
+    answers = {}
+    for f, uv, aspect in predict(net, paths, order, boxes):
+        rect = boxes[f]
+        if not all(k in uv and inside(uv[k], rect) for k in ("hip", "neck")):
+            answers[f] = None, "no visible torso in the moving crop"
+            continue
+        if np.linalg.norm((uv["neck"] - uv["hip"]) * [aspect, 1]) < 0.055:
+            answers[f] = None, "foreshortened or small torso"
+            continue
+        # The pose reader pads the crop. Keep measurements inside the
+        # original window when another person is just outside its edges.
+        rows[f] = ({k: p for k, p in uv.items() if inside(p, rect)}, aspect)
+    for first, end in zip(cuts, [*cuts[1:], math.inf]):
+        ids = [f for f in order if first <= f < end and f in rows]
+        if not ids:
+            continue
+        if inconsistent(ids, rows):
+            answers.update({f: (None, "unreliable torso in moving crop") for f in ids})
+            continue
+        vote = facing([rows[f] for f in ids])
+        for f in ids:
+            uv, ratio = rows[f]
+            side = camera(f)
+            if side == "auto":
+                side = vote
+            if side == "auto" and guess_view(uv, ratio) is None:
+                answers[f] = None, "ambiguous side in the moving crop"
+                continue
+            d = drawing({k: p.tolist() for k, p in uv.items()}, ratio, side, f"F{f}", manual=False)
+            d.update(detector="rtmw", focus=list(boxes[f]))
+            answers[f] = d, None
+    return answers
+
+
 def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
+    if isinstance(box, dict):
+        return focused(net, paths, order, camera, box, cuts)
     from hidden_wrist import recover as hands
     from body_window import follow
 

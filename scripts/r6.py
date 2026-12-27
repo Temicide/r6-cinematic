@@ -219,6 +219,10 @@ def main():
         from import_bvh import convert
 
         return convert(opts)
+    if opts.command == "breakdown":
+        from shot_review import inspect_source
+
+        return inspect_source(opts)
     if opts.command == "poses":
         from pose_reader import show
 
@@ -256,6 +260,9 @@ def main():
 
         prepare_story(opts)
         prepare(opts)
+        from shot_review import automatic
+
+        automatic(opts)
         if opts.block:
             from reference_block import solve
 

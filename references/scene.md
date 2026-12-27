@@ -4,6 +4,8 @@ Choose this route when the performance depends on who enters, what is visible, w
 
 ## Work from one clock
 
+Use the [source review](source-review.md) for consecutive cut images, silent comparison playback and frame-level evidence. In a moving human trace, set `follow` to `true`, omit the fixed trace `box` and place reviewed actor boxes in `marks`. Use fresh marks for each shot.
+
 1. Read the agreed story and the latest corrections. Watch the complete source in order. Write the intended action in plain words for each role. Distinguish a fake from a release, a step toward someone from a turn away, a catch from a near miss. Record who owns a prop before and after every exchange. A cut can precede impact.
 2. Inspect numbered frames either side of every cut, including reaction shots, inserts and holds. Make the scene file yourself. Use stable identities even when screen positions swap. State where the viewer should look and which channels are measured, intentionally held or newly acted. Save the actual observations separately from guesses about depth.
 3. Supply `--scene FILE` during a study, or block an existing unposed study into a fresh directory. Start with the correct clock, lens, floor, distances and actor placement. Compare complete silhouettes before polishing the hand. Keep real motion going when a camera cuts elsewhere.

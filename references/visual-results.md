@@ -194,3 +194,20 @@ This is a development control. The two actors, indicator, shots, frame ranges an
 Both early edits made the arm easier to see. They also brought the speed peak forward and introduced abrupt speed changes. The third edit kept the accent and the subsequent hold at frames 39–46. Only the right arm moved, from frame 31.25 to 38.75. Review of the lens, profile and high view supported keeping that arc. The signal cue now uses a similar passing action. A new build reached 0.1346 in the same interval and peaked at frame 35. A client replay checked 4,032 transforms with zero faults and found all three markers in order.
 
 A separate deliberately poor key drove the arm 0.262 studs into the head near frame 34.75. Keeping it failed. The rollback matched every recorded sample. These controls exercise [review, selective editing and rollback](scene-review.md). They do not establish quality on unseen performances or different cameras.
+
+## Finding the intended subject
+
+These are development checks of the [source review](source-review.md). They measure shot evidence and crop identity. A correct crop can still produce a bad pose, especially if the hand is hidden or the pose reader confuses the body's sides.
+
+The three-shot study in the scene guide ran at 24 fps. Without names, the review proposed a close crop on frames 1–18, a possible object insert on 19–26 and several foreground regions on 27–72. With two head rectangles, two prop rectangles and two measured spines per person in the wide shot it followed the named crops on those ranges. No pose was inferred from the head or object. Those observations supplied identity. The story supplied the action.
+
+Two moving patterns crossed in 31 generated frames at 320 × 180. Both runs used a starting and ending box per subject. An error below five pixels on a retained centre, no exchange of identities and rejection of the hidden actor at the crossing were required.
+
+| Appearance | First pattern retained | Second pattern retained | Worst centre error |
+| --- | ---: | ---: | ---: |
+| Distinct patterns | 27/31 | 31/31 | 0.042 px |
+| Identical patterns | 28/31 | 28/31 | 0.035 px |
+
+Identical patterns lost frames 15–17. A repeat with only the opening marks required new evidence after the overlap. A separate camera control translated a textured image by six and minus four pixels with a 2% enlargement and one degree of clockwise roll. The fit recovered the shift within 0.001 in each screen fraction. A blank background supplied no camera estimate.
+
+A 50 fps live-action study traced one actor's right arm from frame 22 to 75. The fixed and moving crops each kept the torso on 53 of 54 frames. Both omitted a marked hidden wrist and a separate hidden hip from the trace. The four reviewed moving boxes changed wrist readings by a median of 0.0055 in normalized image coordinates over 43 shared measurements. Agreement between readers cannot establish ground truth.

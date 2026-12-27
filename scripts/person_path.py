@@ -19,7 +19,7 @@ class People:
             points.append(np.column_stack([x.ravel(), y.ravel(), np.full(x.size, cell)]))
         self.layout = np.vstack(points).astype(np.float32)
 
-    def __call__(self, image):
+    def output(self, image):
         h, w = image.shape[:2]
         zoom = 640 / max(h, w)
         rows, cols = round(zoom * h), round(zoom * w)
@@ -29,7 +29,13 @@ class People:
         raw = self.model.run(None, {self.key: blob})[0][0]
         if raw.shape != (8400, 85) or not np.isfinite(raw).all():
             raise ValueError("Expected finite COCO person proposals")
-        prob = raw[:, 4] * raw[:, 5]
+        return raw, zoom, w, h
+
+    def __call__(self, image):
+        return self.rectangles(*self.output(image), 0)
+
+    def rectangles(self, raw, zoom, w, h, category):
+        prob = raw[:, 4] * raw[:, 5 + category]
         keep = prob >= 0.11
         cells = self.layout[keep]
         centers = (raw[keep, :2] + cells[:, :2]) * cells[:, 2:] / zoom
@@ -43,7 +49,9 @@ class People:
         for index in np.asarray(selected).ravel()[:40]:
             x, y, w1, h1 = boxes[index]
             rect = np.clip(np.array([x / w, y / h, (x + w1) / w, (y + h1) / h]), 0, 1)
-            if rect[3] - rect[1] < 0.10 or rect[2] - rect[0] < 0.02:
+            if rect[3] - rect[1] < (0.10 if category == 0 else 0.015) or rect[2] - rect[0] < (
+                0.02 if category == 0 else 0.009
+            ):
                 continue
             out.append((rect, float(scores[index])))
         return out

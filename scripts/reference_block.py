@@ -231,13 +231,17 @@ def observations(plan, paths, marks, opts):
 
             fixed = opts.travel and not marks and opts.every == 1 and opts.support == "auto"
             options = {"locked_fps": plan["fps"]} if fixed else {}
-            responses = read_people(model, paths, order, camera, box, cuts, **options)
+            responses = read_people(
+                model, paths, order, camera, plan.get("focus_boxes", box), cuts, **options
+            )
         else:
             responses = {}
             found = capture([paths[f] for f in order])
             for f, data in zip(order, found):
                 data["frame"] = f
-                responses[f] = detect(data, ratios[f], camera(f), box)
+                responses[f] = detect(
+                    data, ratios[f], camera(f), plan.get("focus_boxes", {}).get(f, box)
+                )
         for f, (q, reason) in responses.items():
             if q is None:
                 rejected[f] = reason
