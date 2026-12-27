@@ -67,7 +67,9 @@ def shape(body, observed, plan, classic=False):
     return draft(body, observed, plan, classic, video, True)
 
 
-def draft(body, observed, plan, classic, video, brace):
+def draft(body, observed, plan, classic, video, brace, gestures=True):
+    for key in ("continuous_turn", "crossing_steps", "raised_steps"):
+        plan.pop(key, None)
     n = len(body)
 
     def part(k):
@@ -77,12 +79,24 @@ def draft(body, observed, plan, classic, video, brace):
     crown, head = part("head")
     blocks = [part(k) for k in PARTS]
     fps = plan["fps"]
+    hold = np.zeros((n, 4))
+    spans = raw_contacts(observed, plan, n)
+    for a, e, j in spans:
+        hold[a:e, j] = 1.0
+    lifts = []
     from chest_turn import bend
     from turn_pose import yaw
 
     if all(d["method"] == "2d" for d in observed.values()) and not plan.get("motion_reader"):
-        bend(mid, chest, crown, head, blocks, observed, plan)
-        yaw(mid, chest, crown, head, blocks, observed, plan)
+        if video and gestures:
+            from high_step import sequence, direct
+
+            lifts = sequence(observed, plan, hold)
+            if lifts and not direct(mid, chest, crown, head, blocks, observed, plan, lifts):
+                lifts = []
+        if not lifts:
+            bend(mid, chest, crown, head, blocks, observed, plan)
+            yaw(mid, chest, crown, head, blocks, observed, plan)
         from upright import compress
 
         compress(mid, crown, blocks, observed, plan)
@@ -112,17 +126,32 @@ def draft(body, observed, plan, classic, video, brace):
         from paired_jump import heels
 
         heels(mid, chest, blocks, observed, plan)
-    hold = np.zeros((n, 4))
-    spans = raw_contacts(observed, plan, n)
     from path_bridge import align
+    from crossing_step import prepare, place
 
-    for a, e, j in spans:
-        hold[a:e, j] = 1.0
+    passages = prepare(observed, plan, hold, spans) if video and gestures and not lifts else []
     align(blocks, mid, observed, plan, hold)
+    if lifts:
+        from raised_pose import guide
+
+        try:
+            guide(mid, chest, blocks, observed, plan, hold, lifts)
+        except ValueError:
+            return draft(body, observed, plan, classic, video, brace, False)
+        plan["raised_steps"] = [(PARTS[j], a + 1, b) for j, lo, hi, a, b, *_ in lifts]
     if video and plan.get("advancing"):
         from approach_depth import swing
 
         swing(mid, chest, crown, blocks, hold, observed, plan)
+    if passages:
+        try:
+            place(blocks, mid, chest, observed, plan, passages)
+        except ValueError:
+            return draft(body, observed, plan, classic, video, brace, False)
+        plan["crossing_steps"] = [
+            (PARTS[k], int(lo + 1), int(b), int(i + 1))
+            for lo, b, k, _, _, _, _, i, *_rest in passages
+        ]
     hold.fill(0)
     support = []
     target = np.stack([c - r[:, :, 2] for c, r in blocks], 1)
@@ -173,12 +202,16 @@ def draft(body, observed, plan, classic, video, brace):
         from print_roll import repair
 
         repair(mid, chest, crown, head, blocks, observed, plan, support)
+    if lifts:
+        from raised_pose import steady
+
+        steady(mid, chest, crown, head, blocks, hold, fps)
     if extra:
         jumps = snaps(blocks, target, mid, fps)
         if len(jumps):
             plan.pop("settled_rolls", None)
             plan["foot_retry"] = (jumps + 1).tolist()
-            return draft(body, observed, plan, classic, video, False)
+            return draft(body, observed, plan, classic, video, False, gestures)
     for a, b in plan.get("holds", []):
         for ar in (mid, chest, crown, head, *(v for pair in blocks for v in pair)):
             ar[a:b] = ar[a - 1]

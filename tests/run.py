@@ -2192,7 +2192,7 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath('//../../polish.blend'))
 
 
 from capture_checks import CaptureTests  # noqa: F401
-from reference_checks import ReferenceTests  # noqa: F401
+from reference_checks import ReferenceTests, MovementTests  # noqa: F401
 
 if __name__ == "__main__":
     if not LUNE:

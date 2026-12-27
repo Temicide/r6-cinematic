@@ -381,6 +381,18 @@ def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
                         readings.pop(f, None)
                         answers[f] = (None, "uncertain person in a moving crop")
             readings.update(found)
+        from split_torso import disputed, recover as recheck
+
+        boundary = {}
+        if not recovery and disputed(subset, readings):
+            local = recheck(net, paths, subset, box, readings, predict)
+            if local is None:
+                raise ValueError(
+                    "Two actors may share a torso near the edge of the shot. Isolate the performer with --box or check those poses."
+                )
+            boundary, corrected, votes = local
+            readings.update(corrected)
+            wrists.update({f: votes.get(f, {}) for f in corrected})
         frames = [f for f in subset if f in readings]
         side = facing([readings[f] for f in frames])
         if side == "auto" and locked_fps:
@@ -405,6 +417,10 @@ def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
                         data["disputed_track"] = True
                 rect = window[f] if isinstance(window, dict) else window
                 data["focus"] = [round(float(u), 6) for u in rect]
+            if f in boundary:
+                data["views"] = 2
+                data["disputed_track"] = True
+                data["focus"] = [round(float(u), 6) for u in boundary[f]]
             answers[f] = data, None
         if frames:
             from crossing_arm import verify

@@ -1716,5 +1716,255 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(held, [(1, 3), (4, 5), (6, 7), (8, 9)])
 
 
+class MovementTests(unittest.TestCase):
+    def rotating(self, degrees=540, n=145, yaw=0):
+        # Screen-right on a front view corresponds to actor-left.
+        phase = np.radians(np.linspace(0, degrees, n))
+        camera = np.array([0.0, 13.0, 2.8, 0.0, 0.0, 2.8, 36.0, 0.0])
+        obs = {}
+        for f, t in enumerate(phase, 1):
+            dx = 0.071 * np.cos(t)
+            nose = 0.039 * np.sin(t)
+            pts = dict(
+                neck=[0.5, 0.36],
+                hip=[0.5, 0.56],
+                head=[0.5, 0.29],
+                nose=[0.5 + nose, 0.287],
+                left_shoulder=[0.5 + dx, 0.36],
+                right_shoulder=[0.5 - dx, 0.36],
+                left_wrist=[0.5 + 0.68 * dx, 0.45],
+                right_wrist=[0.5 - 0.68 * dx, 0.45],
+                left_elbow=[0.5 + dx, 0.47],
+                right_elbow=[0.5 - dx, 0.47],
+            )
+            obs[f] = dict(
+                uv={k: np.asarray(v) for k, v in pts.items()},
+                angle=(yaw, 0.0),
+                method="2d",
+                projection=camera.copy(),
+            )
+        plan = dict(clip=True, frames=n, cuts=[1], fps=30, aspect=1.0)
+        return obs, plan, phase
+
+    def test_turn_does_not_fold_at_profile_or_apply_across_a_cut(self):
+        from full_turn import facing
+
+        for yaw in [0, 90, -90, 180]:
+            for degrees in (540, -450):
+                obs, plan, truth = self.rotating(degrees, yaw=yaw)
+                mid = np.zeros((len(truth), 3))
+                angle = facing(mid, obs, plan)
+                self.assertIsNotNone(angle)
+                self.assertLess(np.max(abs(np.diff(angle))), 0.25)
+                self.assertLess(np.percentile(abs(angle - truth), 95), 0.27)
+                self.assertIsNone(facing(mid, obs, {**plan, "cuts": [1, 75]}))
+                obs[51]["projection"][0] += 1.0
+                self.assertIsNone(facing(mid, obs, plan))
+                obs[51]["projection"][0] -= 1.0
+                obs[51]["corrected"] = {"left_wrist": [0.56, 0.46]}
+                self.assertIsNone(facing(mid, obs, plan))
+        obs, plan, _ = self.rotating(102)
+        self.assertIsNone(facing(mid, obs, plan))
+        obs, plan, _ = self.rotating()
+        for data in obs.values():
+            data["uv"].pop("nose")
+        self.assertIsNone(facing(mid, obs, plan))
+
+    def test_paired_turn_and_release_keep_rigid_blocks_and_separate_hands(self):
+        from folded_arms import read_hold
+        from full_turn import follow
+
+        obs, plan, phase = self.rotating()
+        n = len(phase)
+        mid = np.tile([0.0, 0.0, 3.0], (n, 1))
+        basis = np.tile(np.eye(3), (n, 1, 1))
+
+        def sample(data, opt):
+            chest = basis.copy()
+            arms = [
+                (mid + offset, basis.copy())
+                for offset in ([0.5, 0, -2], [-0.5, 0, -2], [1.5, 0, 0], [-1.5, 0, 0])
+            ]
+            self.assertTrue(
+                follow(mid.copy(), chest, mid + [0, 0, 1.5], basis.copy(), arms, data, opt)
+            )
+            for p, r in arms:
+                np.testing.assert_allclose(np.linalg.det(r), 1, atol=0.00001)
+                self.assertTrue(np.isfinite(p).all())
+            hands = np.stack([p - r[:, :, 2] for p, r in arms[2:]], axis=1)
+            return np.linalg.norm(hands[:, 1] - hands[:, 0], axis=-1)
+
+        with_pair = sample(obs, plan)
+        self.assertEqual(plan["continuous_turn"], "paired")
+        self.assertLess(with_pair.max(), 1.55)
+        self.assertGreater(with_pair.min(), 0.68)
+        # The actor is facing away here. The right hand travels screen-right.
+        for f in range(50, 64):
+            obs[f]["uv"]["right_wrist"][0] = 0.86
+        self.assertIsNone(read_hold(obs, plan))
+        free = sample(obs, plan)
+        self.assertEqual(plan["continuous_turn"], "independent")
+        self.assertGreater(free[54:61].mean(), with_pair[54:61].mean() + 0.70)
+
+        # The same label on the far side is over four studs from the
+        # shoulder. Keep geometry valid even with a bad detection.
+        for f in range(50, 64):
+            obs[f]["uv"]["right_wrist"][0] = 0.14
+        other = sample(obs, plan)
+        self.assertEqual(plan["continuous_turn"], "independent")
+        self.assertLess(other.max(), 7.8)
+
+    def test_split_subject_recheck_needs_fresh_pixels_at_each_end(self):
+        from split_torso import disputed, recover
+
+        frames = list(range(1, 43))
+        correct = ({"neck": np.array([0.48, 0.34]), "hip": np.array([0.5, 0.51])}, 1.0)
+        bad = ({"neck": np.array([0.48, 0.34]), "hip": np.array([0.06, 0.69])}, 1.0)
+        src = {f: bad if f <= 3 or f > 40 else correct for f in frames}
+        result = disputed(frames, src)
+        self.assertTrue({1, 2, 3, 41, 42} <= result.keys())
+        self.assertFalse(disputed(frames, {f: correct for f in frames}))
+
+        def predict(net, paths, ticks, windows, weak):
+            for k in ticks:
+                yield k, *correct
+
+        base = (None, {}, frames, [0, 0, 1, 1], src)
+        box, recheck, _ = recover(*base, predict)
+        self.assertEqual(set(box), set(result))
+        self.assertIs(recheck[1][0], correct[0])
+        self.assertIs(src[1], bad)
+
+        def incomplete(*args):
+            yield from list(predict(*args))[1:]
+
+        self.assertIsNone(recover(*base, incomplete))
+        self.assertIsNone(disputed(frames[::2], src))
+
+    def test_stationary_print_extends_only_across_observed_double_arc(self):
+        from crossing_step import prepare
+
+        n = 90
+        obs, plan, _ = self.rotating(0, n)
+        plan.update(advancing=True, fps=50)
+        for i, row in enumerate(obs.values()):
+            # A nearly stationary stance and a fast ankle close to the ground
+            # between two rises. An ankle crossing alone is insufficient.
+            tip = np.interp(i, [0, 38, 44, 51, 89], [0.24, 0.24, 0.5, 0.78, 0.78])
+            lift = np.interp(i, [0, 31, 37, 43, 50, 57, 89], [0, 0, 0.40, 0.07, 0.45, 0, 0])
+            row["uv"].update(
+                right_ankle=np.array([0.5, 0.85]), left_ankle=np.array([tip, 0.85 - 0.2 * lift])
+            )
+
+        def find(params):
+            support = [(46, 55, 0)]
+            locked = np.zeros((n, 4))
+            locked[46:55, 0] = 1.0
+            found = prepare(obs, params, locked, support)
+            if not found:
+                self.assertEqual(support, [(46, 55, 0)])
+            return found
+
+        self.assertTrue(find(plan))
+        for extra in [
+            dict(holds=[(43, 48)]),
+            dict(pins=[41]),
+            dict(flights=[{"from": 32, "to": 40}]),
+            dict(advancing=False),
+        ]:
+            self.assertFalse(find({**plan, **extra}))
+        for row in obs.values():
+            row["uv"]["left_ankle"][1] = 0.84
+        self.assertFalse(find(plan))
+
+    def test_half_turn_rejects_single_interior_cut_and_singular_direction(self):
+        from full_turn import follow, facing
+
+        obs, plan, phase = self.rotating(360)
+        n = len(phase)
+        mid = np.tile([0.0, 0.0, 3.0], (n, 1))
+        self.assertIsNone(facing(mid, obs, {**plan, "cuts": [44]}))
+        # The sightline can pass through the shoulder. Only that candidate is
+        # invalid. A visible wrist still has other plausible depths.
+        from turning_arms import score
+
+        eye = np.array([[0.0, 13.0, 3.0]])
+        block = (mid[:1] + [0.45, 0, -2], np.eye(3)[None])
+        pivot = mid[:1] + [1.4, 0, 0.69]
+        ray = (pivot - eye) / np.linalg.norm(pivot - eye)
+        tips = np.stack([pivot, pivot + ray * 1.93], 1)
+        costs = score(
+            mid[:1], block[1], mid[:1] + [0, 0, 1.5], block[1], [block], pivot, tips, ray, 1, pivot
+        )
+        self.assertTrue(np.isinf(costs[0, 0]))
+        self.assertTrue(np.isfinite(costs[0, 1]))
+        plan.update(cuts=[44], continuous_turn="paired")
+        self.assertFalse(follow(mid, None, None, None, None, obs, plan))
+        self.assertNotIn("continuous_turn", plan)
+
+    def test_high_lift_needs_a_pair_of_reaches_and_opposite_supports(self):
+        from high_step import sequence, direct
+        from raised_pose import guide, steady
+
+        n = 91
+        obs, plan, _ = self.rotating(0, n)
+        hold = np.zeros((n, 4))
+        for i, row in enumerate(obs.values()):
+            uv = row["uv"]
+            for j, side in enumerate(("right", "left")):
+                sign = 0.5 - j
+                rise = np.interp(
+                    i, [2 + 44 * j, 12 + 44 * j, 32 + 44 * j, 42 + 44 * j], [0, 1, 1, 0]
+                )
+                uv[side + "_ankle"] = np.array([0.5 - sign * 0.085, 0.84 - 0.239 * rise])
+                uv[side + "_knee"] = np.array([0.5 - sign * 0.08, 0.68 - 0.15 * rise])
+                uv[side + "_wrist"] = np.array([0.5 - sign * 0.074, 0.50])
+                hold[i, j] = float(rise < 0.01)
+            if 18 <= i < 25:
+                uv.pop("right_ankle")
+        lifts = sequence(obs, plan, hold)
+        self.assertEqual([x[0] for x in lifts], [0, 1])
+        for extra in (
+            dict(cuts=[31]),
+            dict(holds=[(20, 22)]),
+            dict(pins=[39]),
+            dict(flights=[{"from": 3, "to": 12}]),
+            dict(advancing=True),
+        ):
+            self.assertFalse(sequence(obs, {**plan, **extra}, hold))
+        self.assertFalse(sequence(obs, plan, hold * 0))
+        obs[1]["projection"][0] += 0.2
+        self.assertFalse(sequence(obs, plan, hold))
+        obs[1]["projection"][0] -= 0.2
+        mid = np.tile([0.0, 0.0, 3.0], (n, 1))
+        chest = np.tile(np.eye(3), (n, 1, 1))
+        crown, head = mid + [0.0, 0.0, 1.5], chest.copy()
+        blocks = [
+            (mid + offset, chest.copy())
+            for offset in ([0.5, 0, -2], [-0.5, 0, -2], [1.5, 0, 0], [-1.5, 0, 0])
+        ]
+        self.assertTrue(direct(mid, chest, crown, head, blocks, obs, plan, lifts))
+        guide(mid, chest, blocks, obs, plan, hold, lifts)
+        held = [
+            (c[hold[:, j] == 1].copy(), r[hold[:, j] == 1].copy())
+            for j, (c, r) in enumerate(blocks[:2])
+        ]
+        steady(mid, chest, crown, head, blocks, hold, 30)
+        for j, t in [(0, 21), (1, 66)]:
+            c, r = blocks[j]
+            tip = c[t] - r[t, :, 2]
+            self.assertGreater((tip - mid[t]) @ chest[t, :, 1], 0.9)
+            self.assertGreater(tip[2], 1.3)
+            for k, actual in enumerate((c, r)):
+                np.testing.assert_allclose(actual[hold[:, j] == 1], held[j][k], atol=1.0e-8)
+        for c, r in blocks:
+            np.testing.assert_allclose(np.linalg.det(r), 1, atol=0.00001)
+            self.assertTrue(np.isfinite(c).all())
+        for row in obs.values():
+            for s in ("right", "left"):
+                row["uv"][s + "_wrist"][1] = 0.19
+        self.assertFalse(sequence(obs, plan, hold))
+
+
 if __name__ == "__main__":
     unittest.main()

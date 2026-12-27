@@ -78,3 +78,54 @@ All six paths held 48 of 91 labeled repeat intervals to a maximum world-matrix c
 ## Playback and limits
 
 Across the original comparisons and the framing reruns, the Studio test of distinct successful exports made 205,128 part comparisons with no failures. The largest observed positional difference between delivery ticks was under 0.00943 studs. That checks the transfer of the chosen motion. It cannot judge the performance. The overlap and actor-side counts still warrant inspection. The numerical repair remains the fallback when a visual alternative fails or the evidence is insufficient.
+
+## Turning, carrying and stepping
+
+In a second study, six other ASPset-510 performances at 50 Hz supplied 2,001 frames with 8,004 scored tips. Releases `e9ba136` and `0df5ea2` returned the same 6,204 hits. Two performances failed export in both versions. Numerical and visual repair below began from `0df5ea2`. We locked those choices before opening the independent measurements.
+
+| Approach | Tips within 5% | Exports | Wrist | Foot | Wrist arc | Jitter | Swaps A / L | Overlap | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First draft | 6204 | 4/6 | 2.885 | 4.397 | 0.874 | 0.881 | 0 / 9 | 1426 | 1543.2 |
+| Numerical repair | 6212 | 4/6 | 2.877 | 4.396 | 0.872 | 0.882 | 0 / 9 | 1426 | 268.2 |
+| Numerical then visual | 6218 | 4/6 | 2.854 | 4.396 | 0.866 | 0.879 | 0 / 9 | 1426 | 355.0 |
+
+During the throw, the arm went across the face while the wrist in the source rose above it. Twenty selected wrist observations improved from 7.94% to 3.30% mean error. Nine were inside the threshold before the change and fifteen after. We discarded several proposed changes to a dribble because the arm passed through the torso. Even a good local fix could not repair an entire turn.
+
+**Development replay.** We then used these six performances to improve blocking. This replay measures the effect on the examples used for design. The same 1,951 detections fed a continuous facing estimate, a closer pair of hands during sustained carries, a forward solution for alternating high knees and a separate check for a fast foot crossing a planted foot. We reviewed the reloaded Blender playback at the delivery cadence and inspected ordered images and alternate views around the critical movements.
+
+| Measure | Earlier draft | Revised draft |
+| --- | ---: | ---: |
+| Successful exports | 4/6 | 6/6 |
+| Tips within 5% | 6204/8004 | 6802/8004 |
+| Mean wrist / foot error | 2.89 / 4.40 | 2.49 / 3.14 |
+| Mean heading error | 49.47° | 13.13° |
+| Heading errors above 90° | 458 | 0 |
+| Wrist / ankle exchanges | 0 / 9 | 0 / 5 |
+| Overlaps in 7,986 samples | 1426 | 3 |
+| Median / P90 slide in studs | 0.312 / 0.848 | 0.000 / 0.670 |
+| Wrist arc / jitter | 0.874 / 0.881 | 0.606 / 0.570 |
+| Elapsed seconds | 1543.2 | 1704.5 |
+
+All six revised exports passed 84,042 part comparisons in the Studio lab. The hand still releases too low on the overarm throw. On the knee exercise, foot hits rose from 404 to 698 while wrist hits fell from 571 to 517. During the long turning carry, heading improved but mean foot error rose from 2.63% to 3.09%. Inspect the weight shift and hand shape even when the export passes.
+
+## Six further performances
+
+We froze the revised solver and the review tools before inspecting these performances. Each take is from a different movement or attempt in the same ASPset-510 collection. People and views recur. The six performances provided 1,211 frames at 50 Hz, 4,844 tips, 769 eligible wrist pairs, 823 eligible ankle pairs and 4,826 playback samples. There were no independently marked airborne intervals. All seven methods used the same measured 2D points. We locked the visual choices before scoring the independent projections.
+
+| Approach | Tips within 5% | Exports | Wrist | Foot | Wrist arc | Jitter | Swaps A / L | Overlap | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Earlier draft, `0df5ea2` | 4187 | 4/6 | 1.914 | 3.408 | 0.717 | 0.827 | 0 / 20 | 384 | 882.6 |
+| Revised draft | 4219 | 4/6 | 1.725 | 3.431 | 0.703 | 0.816 | 0 / 20 | 384 | 753.8 |
+| Numerical repair | 4219 | 4/6 | 1.717 | 3.431 | 0.704 | 0.816 | 0 / 20 | 384 | 164.7 |
+| M12 | 4219 | 4/6 | 1.718 | 3.431 | 0.703 | 0.814 | 0 / 20 | 383 | 146.9 |
+| M12 then numerical | 4219 | 4/6 | 1.714 | 3.431 | 0.704 | 0.815 | 0 / 20 | 383 | 251.3 |
+| Numerical then visual | 4222 | 4/6 | 1.700 | 3.431 | 0.697 | 0.811 | 0 / 20 | 384 | 422.3 |
+| M11 | 4145 | 4/6 | 1.782 | 3.497 | 0.630 | 0.653 | 0 / 12 | 0 | 638.4 |
+
+Only one of the six performances gained tip matches from the revised solver. During a turn after rolling a ball behind a planted foot, the number rose from 679 to 711 of 800. An upper arm still jumped across the torso. The reviewer inspected both views, rejected edits that caused intersections and retained a change to the left arm on frames 75–94. Measured error on those twenty wrist positions fell from 4.09% to 2.07%. The maximum fell from 17.19% to 7.89%. The arm still looks too horizontal for part of the turn. The legs, camera and protected frames stayed fixed.
+
+The same two shots failed export on every path. A kneeling reach missed the torso target at frame 40. A running catch missed the opening torso target. All 384 overlap samples on the revised draft were in the running catch. A local wrist repair could not resolve its sustained facing error. Another performance passed export even though the hands drifted apart in depth during a two-handed swing. A passing export does not validate prop handling.
+
+M11 had fewer apparent foot exchanges, lower jitter and better support. Its 90th percentile slide over 58 support intervals was 0.693 studs compared with 1.149 on the revised draft. It missed more measured tips and had 213 heading errors above 90° compared with 179. M12 alone removed one overlap sample. Neither recovered a failed export. Keep both as options and compare the motion before selecting a take.
+
+Studio checked 11 distinct motion payloads from 28 successful exports. All 77,448 part comparisons passed. Byte-identical exports count once toward that playback check. The largest positional difference between ticks was 0.00786 studs. These are transfer checks of the chosen curves. They cannot judge acting quality.

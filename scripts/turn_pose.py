@@ -7,6 +7,10 @@ from refine import axes
 
 
 def yaw(mid, chest, crown, head, blocks, observed, plan):
+    from full_turn import follow
+
+    if follow(mid, chest, crown, head, blocks, observed, plan):
+        return
     ticks = np.array(sorted(observed)) - 1
     rows = [observed[t + 1] for t in ticks]
 

@@ -7,6 +7,23 @@ from seat_track import shape
 
 def report(plan, contacts, notes):
     plan["stage_contacts"] = contacts
+    if plan.get("continuous_turn"):
+        action = (
+            "followed the close hand pair with the chest"
+            if plan["continuous_turn"] == "paired"
+            else "traced the wrists separately"
+        )
+        notes.append(
+            f"Estimated a continuous turn from shoulder order and face direction, then {action}. Check profiles and the far arm at speed and from the side."
+        )
+    for name, start, stop, cross in plan.get("crossing_steps", ()):
+        notes.append(
+            f"F{start}–{stop} uses a stationary {name} under a crossing swing at F{cross}. Check the weight shift and the release from the side."
+        )
+    for name, start, stop in plan.get("raised_steps", ()):
+        notes.append(
+            f"F{start}–{stop} brings both hands toward the raised {name}. Verify the forward lift, clearances and grip from the side."
+        )
     for name, start, stop in plan.get("bridged_feet", ()):
         notes.append(
             f"Both detections approached one foot. Used a temporary {name} guide for frames {start}–{stop}. Check the original for a real crossing."

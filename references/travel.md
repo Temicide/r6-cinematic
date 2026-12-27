@@ -22,6 +22,19 @@ This solve needs a single connected performance with a visible floor, full sampl
 
 Review `observations/report.json`, the ordered source frames and the actual Blender action. Include the next free drawing and the final recovery. Use [directed edits](direction.md) on the bad passage only. Keep the earlier take until the replay and Studio comparison agree.
 
+## Reading a change of direction
+
+Use the recovered world path as a draft. Open the synchronized review in both the delivery camera and the side view. Look at the drawings before and after the instant of maximum overlap.
+
+| What you see | What the automatic draft can do | What to check in motion |
+| --- | --- | --- |
+| An enormous stretch at the entrance or exit while one end of the spine stays still | The RTMW reader tries a tighter region around the consistent end. It requires fresh hip and neck observations for the whole disputed interval. | Confirm the same person's head, shoes and acting side on both sides of the repair. If the reader stops, isolate the intended performer or mark the uncertain poses. |
+| A turn through profile into the opposite view | In a level, locked shot with clear shoulder order and a head profile, the solver follows one continuous heading. The wrist paths can pass across the chest. A sustained close hand pair can travel together. | Watch the shoulder that first hides the chest. Check the actual direction of rotation, the gap between the sleeves, any prop and the release. A glance alone cannot establish a full turn. |
+| A fast low sweep across the supporting ankle with a rise on either side | On an advancing step the solver can extend an existing plant over the same observed stationary ankle. The other leg stays free through the sweep. | Check the last grounded drawing, the foot order at the crossing and the first clear release. Keep the travelling foot free even if the tips coincide for a frame. |
+| Repeated front or rear knee lifts with both hands reaching toward the leg | The solver can use the opposite support, visible knee, moving ankle and joined reach to show the raised leg in front. The whole R6 leg carries the height. | A side view should show the forward lift, a connected hip, and the hands over the raised leg. Verify the support before changing the grip. A high kick with free arms calls for a different pose. |
+
+These estimates use the local two-dimensional human observations. They need consistent evidence across time. Read the take's notes to see which decisions were applied. During a turn, independently check the ankles even if the hands look right. During a lift, inspect both the screen position and the hand-to-knee distance. If a locked view hides the movement that matters, keep the reference timing and repair just the affected blocks with [visual review](visual.md).
+
 ## What the checks show
 
 We kept the camera, 50 fps clock, input crop, RTMW reader, automatic repair and export criteria fixed for six previously unopened [ASPset-510](https://github.com/anibali/aspset-510) sports clips. They cover 1,214 frames and 4,856 wrist and ankle targets. The actors already appeared in development. The original capture data supplied the target projections after the two candidates were frozen. Both versions found 1,194 frames. Scores include every played frame and cases that failed export.
