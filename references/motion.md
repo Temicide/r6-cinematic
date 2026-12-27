@@ -86,6 +86,8 @@ Each named prop has `size:[width,depth,height]` and optional `shape` (`box`, `sp
 
 A prop's `flights` connect mounted or keyed endpoints, for example `[{"from":20,"to":40,"height":2.85,"turns":[1,0,1]}]`. The first and last ticks are contacts, the interior is free. Height is the rise above a straight chord at halfway. Turns are full rotations about local axes. Leave sufficient frames to read them. Split a bounce at the impact.
 
+To match a fixed stage axis use `"spin":{"axis":[0,1,0],"turns":-1.25}` inside a flight. A positive count uses the right-hand rule. Signed fractional turns and a zero count are valid. Allow at most 120 degrees per drawing. Omit the flight's local `turns` when using `spin`. On a receiving mount, omit `rotate` to take the incoming orientation and retain it relative to the moving hand. An explicit grip rotation or a keyed endpoint must agree with the arrival. See [the throw example](scene.md#frame-a-detail-and-follow-a-throw).
+
 ```json
 {
   "contacts":[

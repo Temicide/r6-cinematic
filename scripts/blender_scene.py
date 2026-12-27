@@ -17,7 +17,7 @@ from atelier import build_stage
 from native import REST, blocks, native_surfaces, surface_pose
 from space import LABEL, unpack, unroblox, inverse, mix
 from take import Take, load, sub_pose, write
-from blender_curves import Guide
+from blender_curves import Guide, set_handles
 
 T = Matrix.Translation
 
@@ -292,10 +292,7 @@ def make_prop(label, p, d, t, objects):
             # One-third time handles reproduce the parabola between delivery ticks.
             left, right = keys[f - 1], keys[f]
             y, z = left.co.y, right.co.y
-            left.interpolation = "BEZIER"
-            left.handle_right_type = right.handle_left_type = "FREE"
-            left.handle_right = (f + 1 / 3, y + (z - y + accel) / 3)
-            right.handle_left = (f + 2 / 3, z - (z - y - accel) / 3)
+            set_handles(left, right, y + (z - y + accel) / 3, z - (z - y - accel) / 3)
         curve.update()
     return obj
 

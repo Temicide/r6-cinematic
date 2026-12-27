@@ -248,3 +248,23 @@ The earlier builds left playable intermediate takes, so the failures are include
 The sweep improved from 12 to 20 of 29 visible tips. The turn improved from 50 to 56 of 74, though its late steps still look too high. The head touch stayed at 5 of 12. The diagonal lost one of eight tips and the near block competes with the head. Watch the silhouette in motion and establish depth and support from the other shots before directing the final performance. The check does not establish a successful catch, strike or landing.
 
 All four revised exports ran in an isolated Studio client. Across 6,174 block comparisons against the saved playback, the largest centre difference was under 0.00005 studs at source frames and 0.014 between them. This checks transfer to the player. It does not score the acting.
+
+## A false handoff across six shots
+
+A five-second original study tested a tight face, a reach that must miss, a throw, a spinning insert, a third actor entering the shot for a catch and a reaction. The reference used separate hand-keyed FK controls. The story fixed the cast, stations, action, shot intent and cue times. The same reviewer made and evaluated the control. The packages and story were frozen before making the source. Source transforms stayed closed until the takes and decisions were fixed. This measures performance on a controlled example. It cannot establish independent artist preference.
+
+The unassisted single-person route stopped on the opening face in both the older solver and release `d71e27c`. The latter also missed the cut out of the insert. Directing the cast required 13 observations, 7 action cues, 24 keyed actor rows, 9 beats, camera direction and 19 physical checks. Two visual revisions brought the keyed rows to 46 and 62. All three versions were played on the same articulated control rig. The first draft and the last revision also exposed a one-sided curve error in the portable build. It withheld both exports.
+
+| Played take | Wrist, studs | Foot, studs | Torso, degrees | Tips within 5% | Closest gap to wrong hand, studs | Reversed spin samples |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Directed draft | 0.554 | 0.023 | 9.30 | 728 / 1,019 | 0.902 | 100 / 100 |
+| First revision | 0.543 | 0.023 | 9.38 | 595 / 1,019 | 0.150 | 0 / 100 |
+| Second revision | 0.379 | 0.023 | 5.31 | 684 / 1,019 | 0.151 | 0 / 100 |
+
+The 150 drawings at 30 Hz gave 597 quarter-frame samples. The world errors average both sides across the scheduled body shots, including cropped limbs. The projection check uses whole drawings and tips inside the reference frustum, without an occlusion mask. It includes lens differences. The reference missed by 0.176 studs at frame 40. The last take missed at 40.25 and kept the intended owner through release on 67 and catch on 92. Projected prop error fell from 10.0% to 6.8% of picture height. The wrist angle on the feint, the head tilt and the catch recovery still differed. **The world motion improved while fewer endpoints met the screen threshold.** Keep both measurements.
+
+### Engineering checks after opening the results
+
+These replays used an exposed example. Changing only the first throw to [world spin](scene.md#frame-a-detail-and-follow-a-throw) removed all 100 reversed intervals. The portable build still rejected an unexpected actor in the opening crop. On the revised board the new handles removed a 0.077-stud error just before the moving catch. A measured horizontal reframe and a locked insert retained the same physical scores. No additional actor poses were changed. The updated portable build took 77 seconds on a 16 GB M4 during other local work. The separate rig review took 157 seconds and stopped for visual sign-off.
+
+The exported scene passed 9,000 local runtime comparisons. Two real-time plays on stock rigs in an isolated Studio client each displayed all 150 drawings, crossed all six shots, fired the four events once and restored the camera. The client checked 12,000 deterministic and 23,980 live transforms against evaluated motion. This checks a standalone player. Integration with gameplay, network replication, audio and final production approval require their own tests.

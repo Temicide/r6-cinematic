@@ -2039,6 +2039,24 @@ assert s.camera.get('r6_shot')==1
                     "16": [1, 0, 5, 0, 15, 153],
                 },
             },
+            "Catch": {
+                # The arriving arm is moving down much more slowly than the
+                # projectile. The catch must not flatten the incoming arc.
+                "shape": "sphere",
+                "size": [0.6] * 3,
+                "mounts": [
+                    {"part": "Lead.left_arm", "from": 1, "to": 3, "offset": [0, 0, -0.3]},
+                    {"part": "Lead.right_arm", "from": 13, "to": 16, "offset": [0, 0, -0.3]},
+                ],
+                "flights": [
+                    {
+                        "from": 3,
+                        "to": 13,
+                        "height": 2.25,
+                        "spin": {"axis": [0, 1, 0], "turns": -1.25},
+                    }
+                ],
+            },
             "Baton": {
                 "size": [0.2, 0.2, 0.5],
                 "keys": {"1": [1.5, 1, 3, 0, 0, 0], "16": [1.5, 2, 4, -20, 20, 10]},
@@ -2054,6 +2072,9 @@ assert s.camera.get('r6_shot')==1
                 ],
             },
         }
+        d["actors"]["Lead"]["keys"].update(
+            {"11": {"right_arm": [107, 16]}, "13": {"right_arm": [103, 18]}}
+        )
         folder = self.work / "objects"
         folder.mkdir()
         write(folder / "motion.json", d)
@@ -2066,7 +2087,8 @@ assert s.camera.get('r6_shot')==1
         )
         self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-1400:])
         qa = load(folder / "blender.json")
-        self.assertEqual(qa["betweenPropChecks"], 90)
+        self.assertEqual(qa["betweenPropChecks"], 135)
+        self.assertLess(qa["maxFlightDifference"], 0.00015)
         self.assertLess(qa["maxPropDifference"], 0.00025)
 
     @unittest.skipUnless(BLENDER, "add --blender to exercise cast review")

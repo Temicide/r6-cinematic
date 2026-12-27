@@ -7,7 +7,19 @@ from pathlib import Path
 import numpy as np
 
 from body import Actor, contact_point, contact_target, pin_part, prop_matrix, tip
-from space import LEGS, PARTS, angle, camera, frame, inverse, mix, point, xyz
+from space import (
+    LEGS,
+    PARTS,
+    angle,
+    camera,
+    frame,
+    grip_angles,
+    inverse,
+    mix,
+    point,
+    revolution,
+    xyz,
+)
 from timing import Curve, clock, fields, integer, keyframe, number, span, vector, weight
 
 
@@ -287,6 +299,8 @@ class Take:
         self.free = {}
         self.holds = {}
         self.arcs = {}
+        self.spins = {}
+        self.arrivals = {}
         self.air = {}
         for label, p in self.props.items():
             fields(p, "color shape size keys mounts linear glow flights", "prop " + label)
@@ -321,7 +335,7 @@ class Take:
             self.air[label] = {}
             self.arcs[label] = []
             for row in p.get("flights", []):
-                fields(row, "from to height turns", label + " flight")
+                fields(row, "from to height turns spin", label + " flight")
                 a, b = span(row, n, label + " flight")
                 rise = number(row.get("height"), label + " flight height")
                 turns = vector(row.get("turns", [0, 0, 0]), 3, label + " turns")
@@ -344,6 +358,22 @@ class Take:
                     raise ValueError(f"{label}: a held object cannot fly")
                 if free & {int(f) for f in p.get("keys", {})}:
                     raise ValueError(f"{label}: move the flight's interior keys to the ends")
+                if "spin" in row:
+                    if "turns" in row:
+                        raise ValueError(f"{label}: choose world spin or local turns, not both")
+                    spin = row["spin"]
+                    fields(spin, "axis turns", label + " spin")
+                    axis = vector(spin.get("axis"), 3, label + " spin axis")
+                    length = np.linalg.norm(axis)
+                    if not np.isfinite(length) or length < 1.0e-9:
+                        raise ValueError(f"{label}: choose a nonzero spin axis in stage space")
+                    count = number(spin.get("turns"), label + " spin turns")
+                    if abs(count) * 360 / (b - a) > 120:
+                        raise ValueError(f"{label}: leave enough drawings to read the spin")
+                    self.spins[label, a] = (axis / length, count)
+                    mount = self.holds[label].get(b)
+                    if mount and "rotate" not in mount:
+                        self.arrivals.setdefault(b, []).append((label, a, mount))
                 self.arcs[label].append((a, b, rise, turns))
                 self.air[label].update({f: 4 * rise / (b - a) ** 2 for f in range(a, b)})
                 self.anchors.update([a, a + 1, round((a + b) / 2), b - 1, b])
@@ -418,6 +448,16 @@ class Take:
             self.origins[r].append(origin)
             group[r] = body
         tick = 1 if f > self.n else f
+        # A new grip takes the orientation that actually arrived. Solve it once
+        # in the receiver's local frame, before any lever or contact reads it.
+        # Only the working mount changes. Preserve the source and the offset.
+        for label, start, mount in self.arrivals.get(f, ()):
+            role, part = mount["part"].split(".")
+            arrival = revolution(*self.spins[label, start]) @ self.world[label][start - 1][:3, :3]
+            local = group[role][part][:3, :3].T @ arrival
+            grip = dict(mount, rotate=grip_angles(local))
+            for held in range(f, mount.get("to", f) + 1):
+                self.holds[label][held] = grip
         props = {}
 
         def mounted():
@@ -456,11 +496,23 @@ class Take:
         for label, arcs in self.arcs.items():
             rows = self.world[label]
             for a, b, rise, turns in arcs:
+                spin = self.spins.get((label, a))
+                if spin:
+                    launch = rows[a - 1][:3, :3]
+                    arrival = revolution(*spin) @ launch
+                    if angle(arrival, rows[b - 1]) > 0.0001:
+                        raise ValueError(
+                            f"{label}: world spin conflicts with the keyed rotation at F{b}. "
+                            "Match the arrival or omit rotate on the receiving mount."
+                        )
                 for f in range(a + 1, b):
                     u = (f - a) / (b - a)
                     m = mix(rows[a - 1], rows[b - 1], u)
                     m[2, 3] += 4 * rise * u * (1 - u)
-                    m[:3, :3] = m[:3, :3] @ xyz(360 * u * turns)
+                    if spin:
+                        m[:3, :3] = revolution(spin[0], u * spin[1]) @ launch
+                    else:
+                        m[:3, :3] = m[:3, :3] @ xyz(360 * u * turns)
                     rows[f - 1] = m
                 if any(angle(rows[f - 1], rows[f]) > 155 for f in range(a, b)):
                     raise ValueError(

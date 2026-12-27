@@ -50,6 +50,28 @@ def xyz(v):
     return rz(v[2]) @ ry(v[1]) @ rx(v[0])
 
 
+def grip_angles(rotation):
+    """Invert xyz for a rigid catch. Keep one well-defined angle at a pole."""
+    r = rotation
+    c = math.hypot(r[0, 0], r[1, 0])
+    tilt = math.atan2(-r[2, 0], c)
+    if c < 1e-10:
+        pitch = math.atan2(-r[1, 2], r[1, 1])
+        yaw = 0.0
+    else:
+        pitch = math.atan2(r[2, 1], r[2, 2])
+        yaw = math.atan2(r[1, 0], r[0, 0])
+    return [math.degrees(v) for v in (pitch, tilt, yaw)]
+
+
+def revolution(axis, turns):
+    """Signed turns about a fixed unit axis in the stage, independent of the wrist."""
+    x, y, z = axis
+    k = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    a = 2 * math.pi * turns
+    return EYE + math.sin(a) * k + (1 - math.cos(a)) * (k @ k)
+
+
 def frame(p=(0, 0, 0), r=EYE):
     a = np.eye(4)
     a[:3, 3] = p

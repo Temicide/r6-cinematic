@@ -39,7 +39,7 @@ def lens(t, shot):
     """Recover sparse start and end keys from a framing instruction, including an off-centre composition."""
     first, last = shot["frame"], shot["end"]
     spec = shot["aim"]
-    fields(spec, "target yaw pitch roll fov height anchor pan dolly follow", "aim")
+    fields(spec, "target yaw pitch roll fov height anchor pan dolly follow lock match", "aim")
     target = spec.get("target")
     refs = [target] if isinstance(target, str) else target
     if not isinstance(refs, list) or not refs or not all(isinstance(k, str) for k in refs):
@@ -54,7 +54,12 @@ def lens(t, shot):
 
     fov = value("fov", 34)
     pitch = value("pitch", 6.0)
-    follow = value("follow")
+    lock = spec.get("lock", False)
+    if type(lock) is not bool:
+        raise ValueError("Use true or false to lock the lens to an aim target")
+    follow = value("follow", 1.0 if lock else 0.0)
+    if lock and follow != 1:
+        raise ValueError("A locked target requires full follow")
     if not 5 <= fov <= 110 or abs(pitch) > 85 or not 0 <= follow <= 1:
         raise ValueError(
             "Use fov from 5 to 110, a pitch within 85 degrees and follow between 0 and 1"
@@ -77,7 +82,7 @@ def lens(t, shot):
         raise ValueError("Specify the picture height in studs at the subject")
     centre = np.mean(targets, axis=0)
     keys = {}
-    hop = max(2, round(t.fps * 0.25))
+    hop = 1 if lock else max(2, round(t.fps * 0.25))
     times = {first, last}
     if follow:
         times.update(range(first, last + 1, hop))
@@ -102,7 +107,92 @@ def lens(t, shot):
     return keys
 
 
-def cameras(t, shots):
+def measured_aim(t, shot, keys, marks, notes):
+    """Translate an aimed shot once, leaving the motion inside it alone."""
+    from take import series
+
+    spec = shot["aim"]
+    limit = number(spec["match"], "aim.match")
+    if not 0 < limit <= 1:
+        raise ValueError("Give a positive aim.match limit in fractions of the picture")
+    target = spec.get("target")
+    refs = [target] if isinstance(target, str) else target
+    start, end = shot["frame"], shot["end"]
+    path = series(keys, end, 8, "aim", shot.get("linear", False))
+    if "tangents" in shot:
+        raise ValueError("Keep explicit camera tangents on a keyed shot or omit aim.match")
+    errors = defaultdict(list)
+    for mark in marks:
+        f = mark["frame"]
+        if not start <= f <= end:
+            continue
+        name = mark["who"]
+        seen = mark.get("seen", {})
+        box = None
+        if name in t.props and name in refs:
+            ref = name
+            if "centre" in seen:
+                desired = np.asarray(seen["centre"][:2], float)
+            elif "box" in mark:
+                box = mark["box"]
+            else:
+                continue
+        elif (
+            name + ".head" in refs or name in refs or name + ".upper" in refs
+        ) and "head_box" in mark:
+            ref = name + ".head"
+            box = mark["head_box"]
+        elif (name in refs or name + ".torso" in refs or name + ".upper" in refs) and {
+            "hip",
+            "neck",
+        } <= set(seen):
+            ref = name + ".torso"
+            desired = (np.array(seen["hip"][:2]) + seen["neck"][:2]) / 2
+        else:
+            continue
+        if box is not None:
+            lo, hi = np.asarray(box).reshape(2, 2)
+            desired = (lo + hi) / 2
+            # A cropped edge cannot determine the centre on that axis.
+            desired[(lo <= 0) | (hi >= 1)] = np.nan
+        view, fov = camera(path(f))
+        xy = project(view, fov, t.aspect, t.pose(ref, f - 1, endpoint=False))
+        if xy[2] > 0.05:
+            errors[f].append(desired - xy[:2])
+    # Give a crowded frame one vote, just like a single close-up.
+    axes = [[], []]
+    for rows in errors.values():
+        for parts, samples in zip(axes, np.asarray(rows).T):
+            observed = samples[np.isfinite(samples)]
+            if len(observed):
+                parts.append(float(np.median(observed)))
+    if not any(axes):
+        raise ValueError(
+            f"F{start} has no usable aim marks. Measure a visible head_box, prop centre, "
+            "or both neck and hip for the aimed subject in this shot."
+        )
+    shift = np.array([np.median(a) if a else 0.0 for a in axes])
+    # Positive x is picture right. Positive y is down. Move the optical
+    # centre in the opposite direction while keeping the camera rotation.
+    delta = np.clip(shift, -limit, limit)
+    result = {}
+    for f, key in keys.items():
+        row = np.asarray(key, float)
+        view, fov = camera(row)
+        height = 2 * np.linalg.norm(row[:3] - row[3:6]) * math.tan(math.radians(fov / 2))
+        step = height * (-delta[0] * t.aspect * view[:3, 0] + delta[1] * view[:3, 1])
+        result[f] = np.r_[row[:3] + step, row[3:6] + step, row[6:]].round(7).tolist()
+    if notes is not None:
+        notes.append(
+            f"F{start}–{end} aim correction {delta[0]:+.3f} across, {delta[1]:+.3f} down. "
+            f"Measured on {len(axes[0])} horizontal and {len(axes[1])} vertical drawings. "
+            + ("Reached the shift limit. " if np.any(abs(shift) > limit) else "")
+            + "Compare the actual silhouettes and edges before acceptance."
+        )
+    return result
+
+
+def cameras(t, shots, marks=(), notes=None):
     result = []
     for shot in shots:
         item = {
@@ -111,7 +201,10 @@ def cameras(t, shots):
             if k in ("frame", "label", "keys", "fit", "margin", "linear", "tangents")
         }
         if "aim" in shot:
-            item["keys"] = lens(t, shot)
+            keys = lens(t, shot)
+            if "match" in shot["aim"]:
+                keys = measured_aim(t, shot, keys, marks, notes)
+            item["keys"] = keys
         result.append(item)
     return result
 

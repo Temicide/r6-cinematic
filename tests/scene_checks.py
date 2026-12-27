@@ -115,6 +115,22 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(solve(options(self.root, "--scene", self.path)), 0)
         return read(self.out / ("blocking.json" if candidate.CLASSIC else "motion.json"))
 
+    def test_early_notice_for_unmeasured_shot_and_late_facing(self):
+        from scene_plan import direction_notes
+
+        for shot, end in zip(self.data["shots"], [2, 4, 8]):
+            shot["end"] = end
+        self.assertFalse(direction_notes(self.data, True))
+        mark = self.data["marks"][2]
+        mark["box"] = [0.3, 0.1, 0.7, 0.81]
+        del mark["seen"]
+        self.data["marks"] = self.data["marks"][:3]
+        self.data["actors"]["Visitor"]["keys"]["7"] = {"twist": 12}
+        notes = direction_notes(self.data, True)
+        self.assertTrue(any("F5–8" in s and "lens" in s for s in notes))
+        self.assertTrue(any("Visitor" in s and "twist F7" in s for s in notes))
+        self.assertFalse(any("lens" in s for s in direction_notes(self.data, False)))
+
     def test_direct_partial_insert_and_second_actor(self):
         original = (self.root / "STORY.md").read_bytes()
         movie = self.direct()
@@ -339,6 +355,164 @@ class SceneTests(unittest.TestCase):
         report = read(self.out / "observations/report.json")
         self.assertEqual(report["world"][0]["samples"], 29)
         self.assertFalse(report["world"][0]["issues"])
+
+    def test_world_spin_on_a_tilted_release_and_a_moving_catch(self):
+        from space import inverse, ry, xyz, grip_angles
+
+        for tilt in [-90, -89.999, -11, 90]:
+            r = xyz([38, tilt, -62])
+            np.testing.assert_allclose(xyz(grip_angles(r)), r, atol=1e-10)
+
+        for turns in (1.0, -1.25, 0.0):
+            t = self.relay(turns)
+            text = json.dumps(t, sort_keys=True)
+            motion = Take(t)
+            self.assertEqual(text, json.dumps(t, sort_keys=True))
+            frames = motion.objects["ball"]
+            initial = frames[2][:3, :3]
+            for tick in range(41):
+                got = motion.sample(2 + tick / 4)[1]["ball"][:3, :3]
+                np.testing.assert_allclose(got, ry(360 * turns * tick / 40) @ initial, atol=1e-6)
+            # The receiving grip remains attached as the owner absorbs the catch.
+            grip = [inverse(motion.poses["Two"][i]["left_arm"]) @ frames[i] for i in range(12, 16)]
+            np.testing.assert_allclose(grip, [grip[0]] * 4, atol=1.0e-6)
+            np.testing.assert_allclose(grip[0][:3, 3], [0, 0, -1.3], atol=1e-6)
+            self.assertFalse(any(r["issues"] for r in action_rules.planned(motion)))
+
+        # An explicit orientation is an instruction. Never silently replace it.
+        t = self.relay(1)
+        t["props"]["ball"]["mounts"][1]["rotate"] = [17, 40, 8]
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            Take(t)
+        for change in [
+            dict(spin=dict(axis=[0, 0, 0], turns=1)),
+            dict(spin=dict(axis=[1, 2, 1], turns=4)),
+            dict(spin=dict(axis=[0, 1, 0], turns=True)),
+            dict(turns=[1, 0, 0]),
+        ]:
+            t = self.relay(1)
+            t["props"]["ball"]["flights"][0].update(change)
+            with self.assertRaises(ValueError):
+                Take(t)
+
+    @staticmethod
+    def relay(turns):
+        return dict(
+            name="Relay",
+            frames=16,
+            fps=30,
+            cadence="smooth",
+            actors={
+                "One": {"keys": {"1": {"right_arm": [110, 12]}, "12": {"right_arm": [153, 9]}}},
+                "Two": {
+                    "at": [0, 8, 0, 180],
+                    "keys": {
+                        "1": {"left_arm": [60, 5]},
+                        "13": {"left_arm": [93, 13]},
+                        "16": {"left_arm": [65, 8]},
+                    },
+                },
+            },
+            props={
+                "ball": dict(
+                    shape="sphere",
+                    size=[0.6] * 3,
+                    mounts=[
+                        {
+                            "part": "One.right_arm",
+                            "from": 1,
+                            "to": 3,
+                            "offset": [0, 0, -0.3],
+                            "rotate": [4, 22, -8],
+                        },
+                        {"part": "Two.left_arm", "from": 13, "to": 16, "offset": [0, 0, -0.3]},
+                    ],
+                    flights=[
+                        {
+                            "from": 3,
+                            "to": 13,
+                            "height": 1.3,
+                            "spin": {"axis": [0, 2, 0], "turns": turns},
+                        }
+                    ],
+                )
+            },
+            beats=[{"frame": 3, "read": "Release."}, {"frame": 13, "read": "Catch."}],
+            checks=[
+                {
+                    "kind": "spin",
+                    "from": 3,
+                    "to": 13,
+                    "axis": [0, -1 if turns < 0 else 1, 0],
+                    "target": "ball",
+                    "min": max(0, 36 * abs(turns) - 0.01),
+                    "max": 36 * abs(turns) + 0.01,
+                    "wobble": 0.01,
+                }
+            ],
+        )
+
+    def test_fast_insert_stays_in_frame_without_changing_flight(self):
+        from scene_views import cameras
+        from space import project
+
+        raw = self.relay(1)
+        original = Take(raw)
+        aim = dict(
+            target="ball",
+            lock=True,
+            height=1.28,
+            anchor=[0.43, 0.54],
+            pitch=24,
+            yaw=-28,
+            roll=4,
+            pan=35,
+        )
+        shot = dict(frame=1, end=16, label="Across", aim=aim)
+        raw["shots"] = cameras(original, [shot])
+        staged = Take(raw)
+        for i, (camera, fov) in enumerate(staged.camera):
+            centre = staged.pose("ball", i)
+            np.testing.assert_allclose(centre, original.pose("ball", i))
+            np.testing.assert_allclose(
+                project(camera, fov, staged.aspect, centre)[:2], aim["anchor"], atol=1e-6
+            )
+        for change in [dict(lock=1), dict(follow=0.5)]:
+            with self.assertRaises(ValueError):
+                cameras(original, [dict(shot, aim=aim | change)])
+
+    def test_aim_reads_the_visible_axis_once_and_preserves_motion(self):
+        from scene_views import cameras
+        from space import project
+
+        raw = self.relay(1)
+        t = Take(raw)
+        aim = dict(target="One.head", height=1.7, anchor=[0.5, 0.51], roll=-12, match=0.04)
+        shot = dict(frame=1, end=16, label="Tight", aim=aim)
+        marks = [
+            dict(frame=1, who="One", head_box=[0.10, 0, 0.64, 1.0]),
+            dict(frame=3, who="One", head_box=[0.12, 0, 0.65, 0.92]),
+            dict(frame=5, who="One", head_box=[0.42, 0, 0.99, 1.0]),
+            dict(frame=1, who="Two", head_box=[0.02, 0.1, 0.45, 0.22]),
+            dict(frame=17, who="One", head_box=[0.35, 0.20, 0.55, 0.48]),
+        ]
+        notes = []
+        raw["shots"] = cameras(t, [shot], marks, notes)
+        aligned = Take(raw)
+        self.assertIn("shift limit", notes[0])
+        self.assertEqual(len(raw["shots"][0]["keys"]), 2)
+        for i, (cam, fov) in enumerate(aligned.camera):
+            point = t.pose("One.head", i, False)
+            xy = project(cam, fov, t.aspect, point)
+            np.testing.assert_allclose(xy[:2], [0.46, 0.51], atol=2e-6)
+            np.testing.assert_allclose(aligned.pose("One.right_arm", i), t.pose("One.right_arm", i))
+        for invalid in [
+            dict(frame=1, who="One", box=[0.2, 0.2, 0.4, 0.5]),
+            dict(frame=3, who="One", head_box=[0.0, 0.0, 1.0, 1.0]),
+            dict(frame=3, who="One", inferred={"neck": [0.2, 0.1], "hip": [0.2, 0.7]}),
+        ]:
+            with self.assertRaisesRegex(ValueError, "no usable aim marks"):
+                cameras(t, [shot], [invalid])
 
     def test_mount_requires_a_world_anchor_during_the_entire_interval(self):
         rule = dict(kind="mount", target="ball", at=[0, 0, 5], limit=0.001, to=7)

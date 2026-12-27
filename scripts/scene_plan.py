@@ -138,6 +138,53 @@ def parse(data, plan, paths, panels):
     return board
 
 
+def direction_notes(board, clip):
+    """Surface unresolved measurement and sparse-key assumptions before filming."""
+    from timing import keyframe
+
+    notes = []
+    if clip:
+        measured = set()
+        for row in board["marks"]:
+            if (
+                "head_box" in row
+                or (row["who"] in board["props"] and "box" in row)
+                or {"hip", "neck"} <= set(row.get("seen", {}))
+            ):
+                measured.add(row["frame"])
+        for shot in board["shots"]:
+            start, end = shot["frame"], shot["end"]
+            if not any(start <= f <= end for f in measured):
+                notes.append(
+                    f"F{start}–{end} lacks a lens measurement. A tracking box can cover just a shirt. "
+                    "Measure a visible head_box, a prop box or neck and hip on one drawing."
+                )
+    # With no earlier control, a late value can define the whole lead-in.
+    # Preserve the authored curve and tell the animator where it begins.
+    last = board["shots"][-1]["end"]
+    for role, actor in board["actors"].items():
+        first = {}
+        for tick, row in actor.get("keys", {}).items():
+            f = keyframe(tick, last, role)
+            for k in row:
+                first[k] = min(first.get(k, f), f)
+        earlier = next(
+            (s["frame"] for s in board["shots"] if s["cast"][role] not in ("hidden", "out")), last
+        )
+        late = sorted(
+            (v, k)
+            for k, v in first.items()
+            if v > earlier and k in {"face", "lean", "tilt", "twist", "move", "look"}
+        )
+        if late:
+            detail = ", ".join(f"{k} F{v}" for v, k in late)
+            notes.append(
+                f"{role} first uses these explicit keys after entering the picture ({detail}). "
+                "An earlier cue can inherit a later value. Check the opening and key the intended starting pose."
+            )
+    return notes
+
+
 def prepare_movie(plan, board, streams, notes, classic):
     movie = dict(
         name="DirectedTake",
@@ -238,7 +285,7 @@ def prepare_movie(plan, board, streams, notes, classic):
             }
             movie["visibility"].append(rule)
     rest = Take(movie)
-    movie["shots"] = cameras(rest, board["shots"])
+    movie["shots"] = cameras(rest, board["shots"], board.get("marks", []), notes)
     take = Take(movie)
     return movie, take, used
 
@@ -300,7 +347,10 @@ def solve(opts, src, dest, adapter):
         evidence = folder / "observations"
         evidence.mkdir(parents=True)
         write(evidence / "scene.json", data)
-        notes = []
+        warnings = direction_notes(board, plan["clip"])
+        notes = list(warnings)
+        for line in warnings:
+            print("Before filming", line, flush=True)
         streams = read_tracks(board, paths, plan, opts, evidence, notes)
         movie, t, used = prepare_movie(plan, board, streams, notes, adapter.CLASSIC)
         from trace_arm import adapt
@@ -355,7 +405,8 @@ def solve(opts, src, dest, adapter):
         f"Directed {len(t.spec)} actors and {len(t.props)} props in {len(t.shots)} shots over {t.n} drawings. Review {dest}"
     )
     for text in notes:
-        print("Review", text)
+        if text not in warnings:
+            print("Review", text)
     print(
         "Keep the source, intended action and actual playback side by side. Review observations/report.json."
     )

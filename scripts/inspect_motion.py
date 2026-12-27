@@ -738,6 +738,21 @@ def judge(t):
         for a, b, h, turns in t.arcs[label]:
             free_edge(t, label, a, 1, report)
             free_edge(t, label, b, -1, report)
+            spin = t.spins.get((label, a))
+            if spin:
+                from space import revolution
+
+                initial = t.objects[label][a - 1][:3, :3]
+                for tick in range(a + 1, b + 1):
+                    rotation = revolution(spin[0], spin[1] * (tick - a) / (b - a)) @ initial
+                    if angle(rotation, t.objects[label][tick - 1]) > 0.1:
+                        report.add(
+                            "spin",
+                            label,
+                            tick,
+                            "The free object deviates from its signed stage rotation. Check the release and catch.",
+                        )
+                        break
             for f in range(a + 1, b):
                 u = (f - a) / (b - a)
                 expect = (
