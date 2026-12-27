@@ -173,6 +173,23 @@ def capture(p, output, mapping=None):
                     part.update(camera=sample["camera"], fov=sample["fov"])
                 frame["between"].append(part)
         result["frames"].append(frame)
+    # Sampling the original curves matters. A spherical prop can pass through
+    # a sleeve on a handle edit without moving either neighbouring key.
+    from action_rules import sample, sizes, require
+
+    radii = sizes(t)
+
+    def measured(tick, parts, spheres):
+        row = read(int(tick), tick % 1.0)
+        return (
+            {(r, k): unpack(row["poses"][r][k]) for r, k in parts},
+            {key: (unpack(row["props"][key])[:3, 3], radii[key]) for key in spheres},
+        )
+
+    report = sample(t.data.get("checks", []), 1, t.n, measured)
+    if report:
+        result["world"] = report
+        require(report)
     write(output, result)
     print("Read evaluated curves from", t.n, "frames")
 

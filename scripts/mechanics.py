@@ -102,8 +102,17 @@ def check_beats(checks, actors, targets, first=1, partial=False, radii=None):
         raise ValueError("checks must be a list of story beats")
     if not checks:
         return []
+    from action_rules import split, evaluate, failures
+
+    physical, checks = split(checks)
     last = first + len(next(iter(actors.values()))["torso"]) - 1
-    issues = []
+    issues = list(
+        failures(
+            evaluate(
+                physical, actors, targets, radii or {}, first=first, divisions=1, partial=partial
+            )
+        )
+    )
     for rule in checks:
         allowed = {"role", "from", "to", "kind", "target", "limit"}
         if isinstance(rule, dict) and rule.get("kind") == "handoff":
@@ -116,9 +125,12 @@ def check_beats(checks, actors, targets, first=1, partial=False, radii=None):
         if type(a) is not int or type(b) is not int or a > b or a < 1:
             raise ValueError("Give each story check an inclusive frame range")
         if not (first <= a <= b <= last):
-            if partial and (b < first or a > last):
+            if not partial:
+                raise ValueError(f"Story check {a}-{b} is outside {first}-{last}")
+            # A handoff or directional release needs its true endpoints.
+            if b < first or a > last or kind in ("handoff", "back", "left", "right", "forward"):
                 continue
-            raise ValueError(f"Story check {a}-{b} is outside {first}-{last}")
+            a, b = max(a, first), min(b, last)
         if not isinstance(role, str) or role not in actors:
             raise ValueError(f"Unknown actor in story check {role}")
         body = actors[role]

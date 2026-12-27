@@ -1,8 +1,7 @@
 """Read the user's existing Aeresei rig. No embedded script, asset download or new geometry."""
 
-from pathlib import Path
 import hashlib
-import os
+from rig_source import resolve
 
 REST = {
     "Torso": (0, 0, 3),
@@ -12,31 +11,12 @@ REST = {
     "Right Leg": (0.5, 0, 1),
     "Left Leg": (-0.5, 0, 1),
 }
-DIGEST = "ff75c44b572d32328b62095141c6ce6255c4e9b772ee63d46d92280de1edcdc8"
 # Front F, back B, left L, right R, upper and lower faces on the actual MBlocky.
 FACES = ("#f6b702", "#02b757", "#0074bd", "#e2231a", "#f68802", "#00a2ff")
 
 
 def template():
-    choice = os.environ.get("R6_RIG")
-    path = (
-        Path(choice).expanduser()
-        if choice
-        else (
-            Path.home()
-            / ".codex/skills/animate-roblox-characters/assets/external"
-            / "r6-ik-fk-v222/Blender R6 Rig.blend"
-        )
-    )
-    if not path.is_file():
-        raise ValueError(
-            "Set R6_RIG to your original Aeresei V2.22 .blend. Use build --fast for a mesh-free colour review and game export, or --edited with an existing mapped cast."
-        )
-    if hashlib.sha256(path.read_bytes()).hexdigest() != DIGEST:
-        raise ValueError(
-            "R6_RIG differs from the original V2.22 master. Use --edited with a calibrated map for an edited rig."
-        )
-    return path.resolve()
+    return resolve()[0]
 
 
 def blocks(name, rest):
@@ -50,7 +30,8 @@ def blocks(name, rest):
     import math
 
     names = [p + "_MBlocky" for p in rest]
-    with bpy.data.libraries.load(str(template()), link=False) as (available, library):
+    master, version = resolve()
+    with bpy.data.libraries.load(str(master), link=False) as (available, library):
         if set(names) - set(available.objects):
             raise ValueError("Incomplete R6 MBlocky body")
         library.objects = names
@@ -64,7 +45,7 @@ def blocks(name, rest):
     rig.data.animation_data_clear()
     rig.matrix_world = Matrix.Identity(4)
     rig["r6_root"] = "HumanoidRootPart"
-    rig["r6_origin"] = "Aeresei V2.22 / MBlocky"
+    rig["r6_origin"] = f"Aeresei V{version} / MBlocky"
     rig.name = name + " / Controls"
     # Expose native rig FK without executing or depending on the UI/IK drivers.
     for b in rig.pose.bones:

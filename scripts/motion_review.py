@@ -17,7 +17,14 @@ def review(t, report=None, folder=None):
             dense = [t.optical(i, q) for i in range(t.n - 1) for q in range(4)] + [t.camera[-1]]
             for at, message in optics.locked_errors(t.shots, *zip(*dense), samples=4):
                 report.add("camera lock", "camera", at, message, True)
-        checks = t.data.get("checks", [])
+        from action_rules import split, planned, failures
+
+        rules, checks = split(t.data.get("checks", []))
+        if rules:
+            results = planned(t)
+            report.world = results
+            for role, frame, why, hard in failures(results):
+                report.add("world", role, frame, why, hard)
         if checks:
             actors = {
                 name: {p: np.array([row[p] for row in rows]) for p in PARTS}

@@ -114,7 +114,7 @@ Clone into a fresh `~/.agents/skills/r6-cinematic` folder for personal use, or a
 | Tool | Use |
 | --- | --- |
 | FFmpeg and ffprobe | Video extraction, playblasts, sound timing and movie verification |
-| Blender | Set `BLENDER` if it is outside the normal search paths. The stock path uses an existing original Aeresei V2.22 R6 rig via `R6_RIG`. For your own rig use [edited scenes and calibrated centre maps](references/production.md). |
+| Blender | Set `BLENDER` if it is outside the normal search paths. Set `R6_RIG` to the original [Aeresei v2.5 master](references/action.md#prepare-the-rig) and check `doctor`. The portable editor also accepts v2.22. For your own rig use [edited scenes and calibrated centre maps](references/production.md). |
 | Studio and Rojo | Set `R6_STUDIO_RIG` to a reviewed script-free R6 model for the optional `lab` preview. The stock binary conversion requires Rojo. |
 | Lune | Runs additional Luau playback comparisons when installed |
 

@@ -824,6 +824,8 @@ def judge(t):
 
     review(t, report)
     result = report.finish()
+    if getattr(report, "world", None):
+        result["world"] = report.world
     result["screen"] = []
     for b in t.beats:
         i = b["frame"] - 1

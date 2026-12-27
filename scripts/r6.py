@@ -77,9 +77,10 @@ def doctor():
         available() or "Use a local human model, macOS Vision or measured marks",
     )
     from native import template
+    from rig_source import identify
 
     try:
-        print("R6 colour rig", template())
+        print("R6 colour rig", "Aeresei v" + identify(template()), template())
     except ValueError as exc:
         print(exc)
     from stock import studio_source, rojo

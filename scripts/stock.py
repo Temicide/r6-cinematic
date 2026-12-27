@@ -21,7 +21,10 @@ class MissingPreview(ValueError):
 
 def studio_source():
     root = Path(os.environ.get("R6_RIG", str(DEFAULT / "Blender R6 Rig.blend"))).expanduser().parent
-    return Path(os.environ.get("R6_STUDIO_RIG", str(root / "Studio R6 Rig.rbxm"))).expanduser()
+    if os.environ.get("R6_STUDIO_RIG"):
+        return Path(os.environ["R6_STUDIO_RIG"]).expanduser()
+    sibling = root / "Studio R6 Rig.rbxm"
+    return sibling if sibling.is_file() else DEFAULT / "Studio R6 Rig.rbxm"
 
 
 def rojo():

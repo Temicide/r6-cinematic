@@ -80,10 +80,12 @@ def run_blender(folder, opts, t):
         shutil.copy2(blend, path)
         command(isolated(path) + ["-P", HERE / "roundtrip.py", "--", *args], folder)
         apply(t, folder / "evaluated.json")
-        write(
-            folder / "blender.json",
-            {"frameCount": t.n, "readFromBlend": True, "mapped": bool(opts.mapping)},
-        )
+        audit = {"frameCount": t.n, "readFromBlend": True, "mapped": bool(opts.mapping)}
+        if t.data.get("checks"):
+            world = load(folder / "evaluated.json").get("world")
+            if world:
+                audit["world"] = world
+        write(folder / "blender.json", audit)
     else:
         command(
             isolated() + ["-P", HERE / "blender_scene.py", "--", folder, opts.width, opts.samples],

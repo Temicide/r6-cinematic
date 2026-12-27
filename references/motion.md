@@ -107,6 +107,8 @@ Each `shots` entry starts at `frame` with its own `keys`. The first starts at 1.
 
 ## Check the story in 3D
 
+See [world checks](action.md) for heading, signed prop clearance, approach, planted support and holds on the actual Blender curves.
+
 Add the relevant `checks` beside `shots`. Use the actual role and prop names and inclusive drawing numbers. Examples for a character named A who passes a round prop behind the chest, then a handoff to B follow. Use only facts agreed for this performance.
 
 ```json

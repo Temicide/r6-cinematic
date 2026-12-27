@@ -2325,5 +2325,145 @@ class GatherTests(unittest.TestCase):
         np.testing.assert_allclose(b[0][:, 2], 1.0)
 
 
+class ActionTests(unittest.TestCase):
+    def scene(self):
+        n = 9
+        m = np.tile(np.eye(4), (n, 1, 1))
+        body = {part: m.copy() for part in ("torso", "head", "left_leg", "right_arm")}
+        body["left_leg"][:, 2, 3] = 1.0
+        sphere = np.zeros((n, 3))
+        sphere[:, 2] = -1.5
+        return {"Lead": body}, {"Orb": sphere}, {"Orb": 0.5}
+
+    def rule(self, kind, part, **args):
+        return {"kind": kind, "part": part, "role": "Lead", "from": 1, "to": 3, **args}
+
+    def test_square_does_not_allow_an_airborne_turn_or_require_a_level_chest(self):
+        from action_rules import failures, evaluate
+        from turn_wrist import change
+
+        scene = self.scene()
+        rule = self.rule("heading", "torso", target=[0, 1], limit=2.0)
+        torso = scene[0]["Lead"]["torso"]
+        torso[:, :3, :3] = change(np.tile([0.53, 0.0, 0.0], (9, 1)))
+        self.assertFalse(list(failures(evaluate([rule], *scene))))
+        torso[3, :3, :3] = change(np.array([[0.0, 0.0, 1.1]]))[0]
+        result = evaluate([rule], *scene)
+        self.assertEqual(result[0]["issues"][0]["frame"], 1.75)
+        self.assertIn("heading", list(failures(result))[0][2])
+
+    def test_lens_coincidence_does_not_establish_world_contact(self):
+        from action_rules import failures, evaluate
+
+        scene = self.scene()
+        rule = self.rule("gap", "right_arm", target="Orb", min=-0.02, max=0.04)
+        self.assertFalse(list(failures(evaluate([rule], *scene))))
+        scene[1]["Orb"][5, 1] = 4.0
+        issue = evaluate([rule], *scene)[0]["issues"][0]
+        self.assertEqual(issue["frame"], 2.25)
+        self.assertIn("maximum gap", issue["message"])
+
+    def test_prestop_requires_clearance_and_approach(self):
+        from action_rules import failures, evaluate
+
+        scene = self.scene()
+        rule = self.rule("gap", "right_arm", target="Orb", min=0.10, closing=0.52, reopen=0.02)
+        z = scene[1]["Orb"][:, 2]
+        z[:] = np.linspace(-2.5, -1.82, 9)
+        self.assertFalse(list(failures(evaluate([rule], *scene))))
+        z[6] -= 0.22
+        self.assertIn("reopened by", list(failures(evaluate([rule], *scene)))[0][2])
+        z[6] = -1.47
+        self.assertIn("minimum gap", list(failures(evaluate([rule], *scene)))[0][2])
+        z[:] = -2.2
+        self.assertIn("closed by", list(failures(evaluate([rule], *scene)))[0][2])
+
+    def test_sphere_distance_uses_rotated_faces_and_edges(self):
+        from action_rules import gap
+        from turn_wrist import change
+
+        p = np.eye(4)[None]
+        p[:, :3, :3] = change(np.array([[0, np.pi * 0.5, 0]]))
+        p[0, :3, 3] = [7.0, -2.0, 0]
+        for point, want in [([8.3, -1.1, 0], 0), ([8.5, -2.0, 0], 0), ([7.0, -2.0, 0], -1.0)]:
+            self.assertAlmostEqual(float(gap(p, np.array([point]), 0.5, "right_arm")[0]), want)
+
+    def test_holds_support_and_repeated_rules(self):
+        from action_rules import sample, failures
+
+        rules = [
+            self.rule("plant", "left_leg", height=0.02, limit=0.03),
+            self.rule("still", "head", limit=0.02, degrees=2),
+        ]
+        read = []
+
+        def reveal(f, parts, spheres):
+            read.append(f)
+            mats = {k: np.eye(4) for k in parts}
+            mats["Lead", "left_leg"][2, 3] = 1.0
+            if f == 1.5:
+                mats["Lead", "left_leg"][0, 3] = 0.3
+            if f == 2.75:
+                mats["Lead", "head"][2, 3] = 0.2
+            return mats, {}
+
+        results = sample(rules, 1, 3, reveal)
+        self.assertEqual(len(read), 9)
+        self.assertEqual([r["issues"][0]["frame"] for r in results], [1.5, 2.75])
+        self.assertEqual(len(list(failures(results))), 2)
+
+    def test_invalid_rules_cannot_become_soft_warnings(self):
+        from action_rules import evaluate
+
+        scene = self.scene()
+        h = self.rule("heading", "torso", target=[1, 0], limit=12)
+        for variation in [
+            dict(role="Missing"),
+            dict(limit=True),
+            dict(limit=float("nan")),
+            dict(target=[0, 0]),
+            dict(target=[1, 0, 1]),
+            dict(part="elbow"),
+            dict(to=9),
+            dict(flags=1),
+        ]:
+            with self.assertRaises(ValueError):
+                evaluate([{**h, **variation}], *scene)
+        with self.assertRaises(ValueError):
+            evaluate([self.rule("gap", "right_arm", target="Unknown", max=0.05)], *scene)
+        with self.assertRaises(ValueError):
+            evaluate(
+                [self.rule("gap", "right_arm", target="Orb", max=0.05)], scene[0], scene[1], {}
+            )
+
+    def test_partial_shot_checks_available_depth_without_inventing_release(self):
+        from action_rules import sample, require
+
+        rows = [
+            self.rule(
+                "gap", "right_arm", target="Orb", min=0.0, max=0.5, closing=0.30, reopen=0.02
+            ),
+            self.rule("plant", "left_leg", height=0.01, limit=0.02),
+        ]
+
+        def read(f, parts, spheres):
+            bodies = {k: np.eye(4) for k in parts}
+            bodies["Lead", "left_leg"][2, 3] = 1.0
+            return bodies, {"Orb": ([0.0, 0.0, -1.2 if f == 2.75 else -1.6], 0.5)}
+
+        result = sample(rows, 2, 3, read, partial=True)
+        self.assertEqual(result[0]["samples"], 5)
+        self.assertEqual(result[0]["partial"], [1, 3])
+        self.assertEqual(result[0]["deferred"], ["closed_by"])
+        self.assertEqual(result[0]["issues"][0]["frame"], 2.75)
+        self.assertFalse(result[1]["issues"])
+        with self.assertRaises(ValueError):
+            require(result)
+        with self.assertRaises(ValueError):
+            sample(rows, 2, 3, read)
+        self.assertEqual(sample(rows, 4, 7, read, partial=True), [])
+        self.assertEqual(sample(rows, 1, 1, read, partial=True)[1]["samples"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

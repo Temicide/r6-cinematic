@@ -330,8 +330,22 @@ def validate(sc, t, objects, props):
         raise ValueError(f"Between-frame projectile drift {flight_error}")
     if grip_error > 0.00015:
         raise ValueError(f"Between-frame grip drift {grip_error}")
+    from action_rules import sample, sizes, require
+
+    radii = sizes(t)
+
+    def evaluated(tick, parts, spheres):
+        sc.frame_set(int(tick), subframe=tick % 1.0)
+        body = {(r, k): np.array(surface_pose(surfaces[r][LABEL[k]], LABEL[k])) for r, k in parts}
+        return body, {
+            key: (np.array(props[key].matrix_world)[:3, 3], radii[key]) for key in spheres
+        }
+
+    world = sample(t.data.get("checks", []), 1, t.n, evaluated)
+    require(world)
     sc.frame_set(1)
     return {
+        **({"world": world} if world else {}),
         "frameCount": t.n,
         "nativeBlocks": 6 * len(surfaces),
         "visiblePoseChecks": t.n * 6 * len(surfaces),

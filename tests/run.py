@@ -2030,11 +2030,36 @@ assert s.camera.get('r6_shot')==1
         root = self.work
         fixture_story(root / "duo")
         invoke(root, "example", "relay", "duo")
+        path = root / "duo/motion.json"
+        data = load(path)
+        data["checks"] = [
+            {
+                "kind": "gap",
+                "role": "Courier",
+                "part": "right_arm",
+                "target": "Core",
+                "min": -0.003,
+                "max": 0.003,
+                "from": 1,
+                "to": 44,
+            },
+            {
+                "kind": "plant",
+                "role": "Courier",
+                "part": "right_leg",
+                "limit": 0.03,
+                "height": 0.02,
+                "from": 1,
+                "to": 44,
+            },
+        ]
+        write(path, data)
         invoke(root, "build", "duo", "--stills-only")
         dest = root / "duo/build/NightShift"
         file = dest / "NightShift.blend"
         qa = load(dest / "blender.json")
         self.assertEqual(qa["betweenGripChecks"], 188)
+        self.assertEqual([r["samples"] for r in qa["world"]], [173, 173])
         code = """import bpy
 from mathutils import Quaternion, Vector
 sc=bpy.context.scene
@@ -2047,6 +2072,20 @@ body=arm.pose.bones["Torso"]
 body.location+=Vector((.055,0.,0.))
 body.keyframe_insert("location",frame=19)
 bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath("//../../hand.blend"))
+grip=next(o for o in sc.objects if o.name.startswith('Core / Grip Courier'))
+core=next(o for o in sc.objects if o.get("r6_prop")=="Core")
+def point(t):
+    sc.frame_set(int(t), subframe=t%1.)
+    return core.matrix_world.translation.copy()
+before={i:point(i) for i in range(1,97)}
+half=point(20.5)
+v=grip.location.copy()
+for f,z in [(20.,0),(20.5,-1.),(21.,0)]:
+    grip.location=v+Vector((0,0,z))
+    grip.keyframe_insert('location',frame=f)
+assert max((point(i)-before[i]).length for i in before)<.0001
+assert (point(20.5)-half).length>.99
+bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath("//half.blend"))
 """
         subprocess.run(
             isolated(file) + ["--python-expr", code],
@@ -2075,6 +2114,22 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath("//../../hand.blend"))
         )
         self.assertFalse({"grip", "plant", "miss", "release"} & issues(t))
         run_luau(t, root / "edited/game", root / "duo.json")
+        self.assertEqual(
+            load(root / "edited/blender.json")["world"],
+            load(root / "edited/evaluated.json")["world"],
+        )
+        invoke(
+            root,
+            "build",
+            "duo",
+            "--stills-only",
+            "--edited",
+            "duo/half.blend",
+            "--out",
+            "fault",
+            fail="at F20.5",
+        )
+        self.assertFalse((root / "fault/game").exists())
 
     @unittest.skipUnless(BLENDER, "add --blender to exercise a real armature")
     def test_blender_export_edit_reimport(self):
@@ -2192,7 +2247,7 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath('//../../polish.blend'))
 
 
 from capture_checks import CaptureTests  # noqa: F401
-from reference_checks import ReferenceTests, MovementTests, ContactTests, GatherTests  # noqa: F401
+from reference_checks import ReferenceTests, MovementTests, ContactTests, GatherTests, ActionTests  # noqa: F401
 
 if __name__ == "__main__":
     if not LUNE:
