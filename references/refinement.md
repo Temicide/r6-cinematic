@@ -1,5 +1,7 @@
 # Repair a measured take in Blender
 
+The `agent` option runs pose proposals and local playback checks in this workflow. It starts no other AI session. The animator still watches the source and each retained performance directly.
+
 Use a confirmed study, a single lead, a full-rate clip and the existing rig. Start with `block STUDY --detector human --build --out STUDY/take-01`. Use an unused output directory. Keep the source study, observations and approved story together.
 
 | Setting | Behaviour |

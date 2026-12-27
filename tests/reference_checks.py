@@ -1340,7 +1340,7 @@ class ReferenceTests(unittest.TestCase):
                 compile(text, "scene.py", "exec")
                 self.assertIn("shot.mark(8, 'Reach')", text)
                 self.assertEqual(read(dest / "plan.json")["poses"][-1]["target"], [0.26, 0.4])
-                self.assertFalse(read(dest / "seen.json")["judge"])
+                self.assertEqual(set(read(dest / "seen.json")), {"shots", "ask"})
             else:
                 from take import Take
                 from inspect_motion import judge

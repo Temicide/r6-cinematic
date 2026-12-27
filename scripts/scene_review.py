@@ -255,7 +255,7 @@ def retain(p, chosen, out):
         shutil.copyfile(path, target)
     write(out / p.motion, chosen.take.data)
     if p.classic:
-        write(out / "seen.json", dict(shots={}, ask={}, judge={}))
+        write(out / "seen.json", dict(shots={}, ask={}))
     shutil.copyfile(chosen.folder / "played.npz", out / "played.npz")
     shutil.copyfile(chosen.folder / "played.blend", out / "best.blend")
     story.require(out)

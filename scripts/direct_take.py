@@ -94,7 +94,7 @@ def retain(out, p, best, plan):
         for key in ("build", "passed", "render", "released"):
             data.pop(key, None)
         write(out / "review.json", data)
-        write(out / "seen.json", dict(shots={}, ask={}, judge={}))
+        write(out / "seen.json", dict(shots={}, ask={}))
     shutil.copyfile(best.folder / p.file, out / p.file)
     shutil.copyfile(best.blend, out / "best.blend")
     shutil.copyfile(best.folder / "played.npz", out / "played.npz")

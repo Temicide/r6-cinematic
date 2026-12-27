@@ -190,7 +190,7 @@ def native(folder, opts, role, n, rows, cameras, info, pins, targets, path):
             poses=[beat(f) for f in sorted(pins)],
         ),
     )
-    write(folder / "seen.json", dict(shots={}, ask={}, judge={}))
+    write(folder / "seen.json", dict(shots={}, ask={}))
     write(
         folder / "review.json",
         dict(

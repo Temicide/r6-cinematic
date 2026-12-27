@@ -9,6 +9,8 @@ description: Create, retarget, repair or review Roblox R6 animation from a promp
 
 Under `## Story`, name the start, the actor's own left or right, the action, the defining contact and the ending or return to play. Record only the actual reply with `python3 "$R" story "$D" --agree "$REPLY"` or use `--delegated "$REPLY"` after explicit delegation. Keep the reply private. Never manufacture agreement or record an inspection you have not performed.
 
+**Stay in this session.** Do the animation, visual comparison, repairs and verification yourself. Do not invoke another agent or wait for a separate reviewer. The optional `--refinement agent` mode is a local numerical routine. Watch the result against the reference and make the artistic decision yourself.
+
 **Prove the action.** Check the approach, contact, first free frame and recovery against that story, from the side and through the final lens. Measure the actor’s facing, hand, support, object path and location against the set. Screen left can be the actor’s right. A camera cut cannot fix the wrong action. Preserve the user's correction when older references or a gaze target disagree.
 
 **After agreement, own the whole result.** Work through observation, posing, playback, correction and delivery. Make routine decisions yourself. Write the motion plan and run the tools. Keep drafts internal unless requested. Honour the user's scope, accepted choices and project instructions.
