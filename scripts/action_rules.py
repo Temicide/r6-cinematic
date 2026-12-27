@@ -13,16 +13,18 @@ FIELDS = {
     "assembly": {"against", "floor"},
     "align": {"target", "axes", "partner", "offset", "limit"},
     "pace": {"min", "travel", "turn", "window"},
+    "mount": {"target", "at", "limit"},
     "spin": {"axis", "target", "min", "max", "tolerance", "wobble"},
     "heading": {"target", "limit"},
     "gap": {"target", "min", "max", "closing", "reopen"},
-    "plant": {"limit", "height", "floor"},
+    "plant": {"limit", "height", "floor", "pivot"},
     "still": {"limit", "degrees"},
 }
 
 
 KINDS = set(FIELDS)
-SPHERES = {"gap", "align", "spin"}
+PROPS = {"spin", "mount"}
+SPHERES = {"gap", "align"} | PROPS
 
 
 def rivals(rule):
@@ -39,13 +41,13 @@ def rivals(rule):
 
 def actor_part(rule):
     kind = rule["kind"]
-    if kind == "spin":
+    if kind in PROPS:
         if "role" in rule or "part" in rule:
-            raise ValueError("For spin name the spherical target, without an actor or part")
+            raise ValueError("Name the spherical target without an actor or part")
         t = rule.get("target")
         if not isinstance(t, str) or not t:
-            raise ValueError("Name the spinning sphere")
-        return t, "rotation"
+            raise ValueError("Name the checked sphere")
+        return t, "rotation" if kind == "spin" else "centre"
     if kind == "assembly" and "part" in rule:
         raise ValueError("An assembly check covers every block of the role")
     role = rule.get("role")
@@ -103,7 +105,7 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
     if not rules:
         return []
     if not actors:
-        if any(r["kind"] != "spin" for r in rules):
+        if any(r["kind"] not in PROPS for r in rules):
             raise ValueError("World checks require a staged actor")
         count = len(targets.get(actor_part(rules[0])[0], []))
     else:
@@ -160,9 +162,12 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
             if prop.ndim != 3:
                 raise ValueError("Spin requires evaluated spherical prop rotations")
             m = rigid(prop[section], f"{t} at F{a}–{b}")
+        elif kind == "mount":
+            m = positions
         else:
             m = body(who, part)
-        r = m[:, :3, :3]
+        if kind != "mount":
+            r = m[:, :3, :3]
         issues = []
         record = dict(
             role=who, part=part, kind=kind, first=a, last=b, samples=len(m), issues=issues
@@ -203,6 +208,14 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
                 number(rule.get("floor", 0), "floor"),
                 check,
             )
+        elif kind == "mount":
+            at = rule.get("at")
+            if not isinstance(at, list) or len(at) != 3:
+                raise ValueError("Give the fixed centre in three world coordinates")
+            origin = [number(x, "at") for x in at]
+            limit = number(rule.get("limit", 0.005), "limit", low=0, high=0.05)
+            record.update(target=t, at=origin, limit=limit)
+            check("mount_error", np.linalg.norm(positions - origin, axis=1), limit, "studs")
         elif kind == "spin":
             record["target"] = t
             spin(rule, r, divisions, check, record, number)
@@ -292,6 +305,19 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
             if not part.endswith("_leg") or rule["from"] == rule["to"]:
                 raise ValueError("A plant needs a leg over an interval")
             p = m[:, :3, 3] - r[:, :, 2]
+            pivot = rule.get("pivot", "centre")
+            if pivot not in ("toe", "heel", "centre"):
+                raise ValueError("Choose a toe, heel or centre pivot")
+            if pivot != "centre":
+                # Pin the middle of the named edge. A motionless edge high in
+                # the air or a buried corner is never a successful pivot.
+                p = p + r[:, :, 1] * (0.5 if pivot == "toe" else -0.5)
+                check(
+                    "pivot_height",
+                    abs(p[:, 2] - number(rule.get("floor", 0), "floor")),
+                    number(rule.get("height"), "height", low=0),
+                    "studs",
+                )
             low = m[:, 2, 3] - abs(r[:, 2]) @ SHAPE[part]
             slip = np.linalg.norm(p[:, :2] - p[0, :2], axis=1)
             check("travel", slip, number(rule.get("limit"), "travel", low=0), "studs")
@@ -357,7 +383,7 @@ def sample(checks, first, last, read, *, partial=False):
         for rule in selection:
             role, part = actor_part(rule)
             kind = rule["kind"]
-            if kind != "spin":
+            if kind not in PROPS:
                 parts.update(((role, part), (role, "torso")))
             if kind == "align" and paired(rule, part):
                 parts.add((role, rule["partner"]))

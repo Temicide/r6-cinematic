@@ -160,6 +160,11 @@ def register(commands, ingest, portable=False):
         )
         cmd.add_argument("--source-role", help="Donor role name when using a multi-actor recording")
         cmd.add_argument("--from-frame", type=int, help="First frame of the matching recording")
+        cmd.add_argument(
+            "--scene",
+            metavar="JSON",
+            help="Block named actors, partial shots, objects and lenses on one reference timeline",
+        )
         cmd.add_argument("--marks", help="Measured block endpoints or guide joints as JSON")
         cmd.add_argument(
             "--view",
@@ -208,7 +213,15 @@ def register(commands, ingest, portable=False):
 def prepare_story(opts):
     """Accept the user's existing decision in one invocation. Never infer it from a clip."""
     opts.build = opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False)
-    fields = (opts.marks, opts.recording, opts.source_role, opts.role, opts.out, opts.human_model)
+    fields = (
+        opts.scene,
+        opts.marks,
+        opts.recording,
+        opts.source_role,
+        opts.role,
+        opts.out,
+        opts.human_model,
+    )
     if (
         opts.build
         or any(fields)

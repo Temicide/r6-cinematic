@@ -23,7 +23,7 @@ Use inclusive drawing numbers. This extract shows a courier bracing, approaching
 ```
 
 - **Heading** measures horizontal facing in degrees from a fixed world direction. X points right and Y forward at rest. Z points up. Torso lean can change without yaw. Test gaze separately. Do not prescribe a direction to every jump.
-- **Plant** bounds the horizontal drift of the foot end centre from its first sample and the lowest rotated corner's height error above or below the shared floor, in studs. Reserve it for a stationary print. A rolling step needs a separate pivot check.
+- **Plant** bounds the horizontal drift of the foot end centre from its first sample and the lowest rotated corner's height error above or below the shared floor, in studs. For a rolling step name `pivot` as `toe` or `heel` to measure that edge instead. The chosen edge must stay grounded and the lowest corner must still clear the floor. Default `centre` measures the sole centre.
 - **Gap** measures the signed distance from the actual rotated block to a round prop. Positive means clear, zero tangent and negative inside. Use a small interval around zero for contact, a positive minimum for a miss, or separate intervals for each owner and the first free sample. `closing` requires a net reduction by the final sample. `reopen` limits retreat from the closest approach so far. A gap alone cannot tell which end of the block touches. Inspect the contact point through the lens and from the side.
 - **Still** bounds displacement in studs and rotation in degrees from the first pose. A slow action should continue through the apex. Only lock an intentional hold.
 
@@ -70,3 +70,7 @@ The default limits for this rule are 0.055 studs of floor intrusion, 0.065 of jo
 ## Reproduce the checks
 
 `tests/reference_checks.py` contains original counterexamples for wrist-only attachment, a buried limb, crossed legs, a second actor, a lowered body, two hands touching off-centre, a stalled apex, an over-fast head and a reversed spin. The fixtures include intended holds and protected joints. The Blender suite changes a grip between drawings while leaving every integer pose unchanged, reopens it and expects the export to fail. Retain one untouched take. Compare each proposed fix on the same clock and camera before replacing it.
+
+### A fixed prop
+
+An explicitly mounted sphere may turn while its centre remains fixed. For a suspended indicator use `{"kind":"mount","target":"ball","at":[0,0,5],"limit":0.001,"from":1,"to":72}`. The limit is the greatest 3D deviation in studs and cannot exceed 0.05. A displaced centre fails. Use a grip or moving trajectory for a carried or airborne object. A mount cannot describe an intentional freeze in mid-flight. See [scene direction](scene.md) for the separate projected limb-length check.

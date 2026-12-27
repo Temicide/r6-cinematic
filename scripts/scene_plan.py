@@ -1,0 +1,335 @@
+"""Direct several performances on one source clock. Pose evidence, intent and review stay separate."""
+
+from copy import deepcopy
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from timing import fields, integer, number
+from take import Take, name
+from reference_block import read, write, schedule, media
+from scene_sources import STATES, label, fraction, parse_marks, read_tracks
+from scene_cues import blocking
+from scene_views import cameras, check
+import action_rules
+import story
+
+
+def roles(data):
+    if not isinstance(data, dict):
+        raise ValueError("Describe a scene as a JSON object")
+    people = data.get("actors")
+    if not isinstance(people, dict) or not people:
+        raise ValueError("Name at least one actor in the scene")
+    props = data.get("props", {})
+    if not isinstance(props, dict):
+        raise ValueError("Index props by name")
+    names = [name(r).casefold() for r in [*people, *props]]
+    if len(set(names)) != len(names):
+        raise ValueError("Use distinct names for all actors and props")
+    return list(people)
+
+
+def parse(data, plan, paths, panels):
+    board = deepcopy(data)
+    fields(
+        board,
+        "actors props contacts events shots beats panels tracks marks checks visibility cut_note notes stage pins",
+        "scene",
+    )
+    people = roles(board)
+    actors = board["actors"]
+    from timing import vector
+
+    for role in actors:
+        if not isinstance(actors[role], dict):
+            raise ValueError(f"Specify the {role} controls as an object")
+        vector(actors[role].get("at", [0, 0, 0, 0]), 4, role + ".at")
+        keys = actors[role].get("keys", {})
+        if not isinstance(keys, dict) or not all(isinstance(row, dict) for row in keys.values()):
+            raise ValueError(f"Give {role} a channel table at each key")
+    props = board.setdefault("props", {})
+    n = plan["frames"]
+    for k in ("tracks", "beats", "marks", "visibility", "checks", "contacts", "shots", "pins"):
+        if not isinstance(board.setdefault(k, []), list):
+            raise ValueError(f"{k} must be a list")
+    shots = board["shots"]
+    if not shots:
+        raise ValueError("Break the study into shots before blocking")
+    starts = []
+    for shot in shots:
+        fields(shot, "frame label read cast keys aim fit margin linear tangents", "shot")
+        f = integer(shot.get("frame"), "frame", 1, n)
+        if (not starts and f != 1) or (starts and f <= starts[-1]):
+            raise ValueError("Start at F1 and list shot starts in order")
+        starts.append(f)
+        cast = shot.get("cast")
+        if not isinstance(cast, dict) or set(cast) != set(people) | set(props):
+            raise ValueError(
+                f"F{f} name the visibility of every role and prop, including those out of shot"
+            )
+        for subject, status in cast.items():
+            if not isinstance(status, str) or status not in (
+                STATES if subject in actors else {"detail", "hidden", "out", "partial", "inset"}
+            ):
+                raise ValueError(f"Check visibility for {subject} at F{f}")
+        label(shot.get("label"), "shot label")
+        label(shot.get("read"), "shot read")
+        if ("keys" in shot) == ("aim" in shot):
+            raise ValueError("Use a camera aim or measured camera keys for each shot")
+    for shot, stop in zip(shots, [*starts[1:], n + 1]):
+        shot["end"] = stop - 1
+    if plan["clip"] and set(starts) != {1, *plan["cuts"]}:
+        label(board.get("cut_note"), "Explain any change to the detected cuts in cut_note")
+    board["marks"] = parse_marks(board["marks"], shots, actors, props, n, paths)
+    for beat in board["beats"]:
+        fields(beat, "frame who what read focus target tolerance ball event", "beat")
+        f = integer(beat.get("frame"), "beat frame", 1, n)
+        subject = label(beat.get("who"), "beat who")
+        if subject not in actors and subject not in props:
+            raise ValueError(f"Uncast beat subject {subject}")
+        label(beat.get("what"), "beat what")
+        label(beat.get("read"), "beat read")
+        if "event" in beat:
+            label(beat["event"], "beat event")
+        if "ball" in beat:
+            if "ball" not in props:
+                raise ValueError("Measure the named ball only when it is staged")
+            fraction(beat["ball"], "ball")
+        if "focus" in beat or "target" in beat:
+            if subject not in actors or beat.get("focus") not in (
+                "left_arm",
+                "right_arm",
+                "left_leg",
+                "right_leg",
+                "head",
+            ):
+                raise ValueError("Focus requires an actor and the visible head, arm or leg")
+            fraction(beat.get("target"), "focus")
+            if not 0 < number(beat.get("tolerance", 0.06), "tolerance") <= 0.25:
+                raise ValueError("Use a focus tolerance in (0,.25]")
+        if f in panels:
+            beat["panel"] = panels[f]
+        if not plan["clip"] and f not in panels:
+            raise ValueError(
+                "Measure a panel beat on its actual delivery frame. Put original breakdowns in cues."
+            )
+    for s in shots:
+        if not any(s["frame"] <= b["frame"] <= s["end"] for b in board["beats"]):
+            raise ValueError(f"Name the action or object that reads in the shot at F{s['frame']}")
+    if "notes" in board:
+        label(board["notes"], "notes")
+    if not isinstance(board.setdefault("events", {}), dict):
+        raise ValueError("Index events by frame")
+    return board
+
+
+def prepare_movie(plan, board, streams, notes, classic):
+    movie = dict(
+        name="DirectedTake",
+        fps=plan["fps"],
+        frames=plan["frames"],
+        aspect=plan["aspect"],
+        mode="scene",
+        cadence="smooth",
+        loop=False,
+        actors={},
+        beats=[],
+        story=True,
+    )
+    if not classic:
+        for k in ("name", "mode", "source"):
+            movie[k] = deepcopy(plan["source"][k])
+        if board.get("cut_note"):
+            movie["source"]["cut_note"] = board["cut_note"]
+    for k in ("props", "contacts", "checks", "events", "stage", "pins"):
+        if k in board:
+            movie[k] = deepcopy(board[k])
+    used = {}
+    for role, params in board["actors"].items():
+        windows = [row for row in board["tracks"] if row["who"] == role]
+        staged, views = blocking(role, params, plan["frames"], streams.get(role, ()), windows)
+        for row in windows:
+            lo = row.get("from", 1)
+            hi = row.get("to", lo)
+            if row.get("required") and not any(
+                lo <= f <= hi and set(keys) & set(row["channels"]) for f, keys in views.items()
+            ):
+                raise ValueError(
+                    f"All requested measurements were overridden for {role} F{lo}–{hi}"
+                )
+        movie["actors"][role] = staged
+        used[role] = views
+        if not views:
+            notes.append(f"{role} uses original acting and blocking. No measured channels applied.")
+    for beat in board["beats"]:
+        f = beat["frame"]
+        row = dict(frame=f, read=f"{beat['who']} {beat['what']}. {beat['read']}")
+        if not classic:
+            if "panel" in beat:
+                row["panel"] = beat["panel"]
+            else:
+                row["ref"] = f
+        if "focus" in beat:
+            row["points"] = {beat["who"] + "." + beat["focus"]: beat["target"]}
+            row["tolerance"] = beat.get("tolerance", 0.06)
+        if "ball" in beat:
+            row.setdefault("points", {})["ball"] = beat["ball"]
+        if "event" in beat:
+            event = beat["event"]
+            queue = movie["events"].setdefault(str(f), [])
+            if not isinstance(queue, list):
+                raise ValueError("Use lists of named events per drawing")
+            if event not in queue:
+                queue.append(event)
+            row["event"] = event
+        movie["beats"].append(row)
+    movie["notes"] = "\n".join(
+        [board.get("notes", ""), *(f"F{b['frame']} {b['read']}" for b in movie["beats"])]
+    ).strip()
+    # A cut does not excuse a detached joint or two intersecting performers.
+    cast = list(movie["actors"])
+    for i, role in enumerate(cast):
+        rule = {
+            "kind": "assembly",
+            "role": role,
+            "against": cast[i + 1 :],
+            "floor": movie["actors"][role].get("at", [0, 0, 0, 0])[2],
+            "from": 1,
+            "to": plan["frames"],
+        }
+        if rule not in movie["checks"]:
+            movie["checks"].append(rule)
+    # Preserve the source ledger separately. Do not equate an unobserved span
+    # with either an entrance or a verified absence.
+    movie["visibility"] = deepcopy(board["visibility"])
+    for shot in board["shots"]:
+        for subject, state in shot["cast"].items():
+            if state == "partial":
+                continue
+            ref = subject
+            if subject in movie["actors"]:
+                if state == "face":
+                    ref += ".head"
+                if state == "upper":
+                    ref += ".upper"
+            expected = {"hidden": "occluded", "out": "out", "face": "face"}.get(state, "visible")
+            threshold = 0.18 if state in ("detail", "inset", "upper") else 0.4
+            rule = {
+                "from": shot["frame"],
+                "to": shot["end"],
+                "target": ref,
+                "state": expected,
+                "minimum": threshold,
+            }
+            movie["visibility"].append(rule)
+    rest = Take(movie)
+    movie["shots"] = cameras(rest, board["shots"])
+    take = Take(movie)
+    return movie, take, used
+
+
+def inspect(t, board):
+    visibility = check(t, t.data.get("visibility", []))
+    rules, _ = action_rules.split(t.data.get("checks", []))
+    try:
+        physical = action_rules.planned(t) if rules else []
+    except KeyError as exc:
+        raise ValueError(f"Unknown actor, body part or round prop in checks {exc}") from exc
+    issues = [issue[2] for issue in action_rules.failures(physical)]
+    for item in visibility:
+        if item["failed"]:
+            issues.append(f"{item['target']} expected {item['state']} at {item['failed']}")
+    return {
+        "visibility": visibility,
+        "world": physical,
+        "issues": issues,
+        "lens_expansion": t.fitted,
+        "status": "needs changes" if issues else "inspect playback",
+        "basis": "Planned transforms only. Read the actual Blender motion and verify the export.",
+    }
+
+
+def solve(opts, src, dest, adapter):
+    if (
+        opts.marks
+        or opts.recording
+        or opts.role
+        or opts.source_role
+        or opts.from_frame is not None
+        or opts.track
+        or opts.assist
+        or opts.every != 1
+        or opts.view != "auto"
+        or opts.travel
+        or opts.tripod
+        or opts.support != "auto"
+        or opts.detector != "auto"
+        or opts.retarget != "solver"
+        or opts.refinement not in ("auto", "off")
+    ):
+        raise ValueError(
+            "Put roles, views, motion, tracks and marks in --scene. Review a directed scene on its own timeline."
+        )
+    original = (src / story.FILE).read_bytes()
+    plan = adapter.study(src, opts)
+    integer(plan["fps"], "fps", 1, 120)
+    data = read(opts.scene)
+    roles(data)
+    paths, panels = schedule(src, plan, opts, data)
+    board = parse(data, plan, paths, panels)
+    if opts.human_model and not any(r.get("via") == "human" for r in board["tracks"]):
+        raise ValueError("Specify a human trace to use --human-model")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent) as temp:
+        folder = Path(temp) / "take"
+        evidence = folder / "observations"
+        evidence.mkdir(parents=True)
+        write(evidence / "scene.json", data)
+        notes = []
+        streams = read_tracks(board, paths, plan, opts, evidence, notes)
+        movie, t, used = prepare_movie(plan, board, streams, notes, adapter.CLASSIC)
+        report = inspect(t, board)
+        notes.extend(report["issues"])
+        media(src, folder, plan, paths)
+        (folder / story.FILE).write_bytes(original)
+        story.require(folder)
+        if adapter.CLASSIC:
+            from scene_cast import generate
+
+            generate(folder, plan, movie, board, board["marks"], notes)
+        else:
+            from study import reference
+
+            reference(folder, t)
+            write(folder / "motion.json", movie)
+        report.update(
+            {
+                "source_story": hashlib.sha256(original).hexdigest(),
+                "shots": board["shots"],
+                "frames": plan["frames"],
+                "fps": plan["fps"],
+                "traced_channels": used,
+                "keys": {k: len(v["keys"]) for k, v in movie["actors"].items()},
+                "notes": notes,
+            }
+        )
+        write(evidence / "report.json", report)
+        if (src / story.FILE).read_bytes() != original or read(opts.scene) != data:
+            raise ValueError(
+                "The story or scene directions changed during preparation. Review them again."
+            )
+        if dest.exists() or dest.is_symlink():
+            raise ValueError(f"Preserving new work in {dest}")
+        folder.rename(dest)
+    print(
+        f"Directed {len(t.spec)} actors and {len(t.props)} props in {len(t.shots)} shots over {t.n} drawings. Review {dest}"
+    )
+    for text in notes:
+        print("Review", text)
+    print(
+        "Keep the source, intended action and actual playback side by side. Review observations/report.json."
+    )
+    if opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False):
+        return adapter.play(dest, opts)
+    return 0

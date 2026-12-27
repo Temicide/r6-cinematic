@@ -851,7 +851,20 @@ def judge(t):
     from motion_review import review
 
     review(t, report)
+    from scene_views import check as check_visibility
+
+    presence = check_visibility(t, t.data.get("visibility", []))
+    for entry in presence:
+        for lo, hi in entry["failed"]:
+            report.add(
+                "visibility",
+                entry["target"],
+                lo,
+                f"Expected {entry['state']} on F{lo}–{hi}. Check the shot, depth and actual render.",
+            )
     result = report.finish()
+    if presence:
+        result["visibility"] = presence
     if getattr(report, "world", None):
         result["world"] = report.world
     result["screen"] = []

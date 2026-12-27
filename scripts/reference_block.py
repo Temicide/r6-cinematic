@@ -308,7 +308,7 @@ def coverage(rows, cuts, n, fps, pins, clip):
         group = sorted(f for f in rows if start <= f < stop)
         if not group:
             raise ValueError(
-                f"No subject resolved in shot F{start}–{stop - 1}. Check cuts and add actor marks."
+                f"No subject resolved in shot F{start}–{stop - 1}. Check cuts and add actor marks. For a close-up or a missing body, use --scene and review coverage.json."
             )
         if clip and len(group) < 2 and stop - start >= 3:
             raise ValueError(
@@ -352,6 +352,10 @@ def solve(opts):
     dest = Path(opts.out).absolute() if opts.out else src / "blocked"
     if dest.is_symlink() or dest.exists():
         raise ValueError(f"Preserving {dest}. Choose --out with a new directory.")
+    if getattr(opts, "scene", None):
+        from scene_plan import solve as direct_scene
+
+        return direct_scene(opts, src, dest, candidate)
     role = opts.role or candidate.DEFAULT
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,47}", role):
         raise ValueError("--role needs a cast identifier")
@@ -466,6 +470,11 @@ def solve(opts):
         )
         if opts.marks:
             write(evidence / "marks.json", marks)
+        from scene_sources import coverage_map
+
+        write(
+            evidence / "coverage.json", {"shots": coverage_map(observed, rejected, cuts, n, role)}
+        )
         try:
             notes = coverage(observed, cuts, n, plan["fps"], pins, plan["clip"])
             if any(d.get("disputed_track") for d in observed.values()):

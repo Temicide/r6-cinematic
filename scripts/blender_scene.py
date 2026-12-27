@@ -223,8 +223,20 @@ def make_prop(label, p, d, t, objects):
     obj["r6_dimensions"] = p["size"]
     prev = None
     steps = set()
-    for f, v in enumerate(p["poses"], 1):
-        prev = put(obj, Matrix(unroblox(unpack(v)).tolist()), f, prev)
+    guide = Guide()
+    previous = None
+    # Author one extra transform for a loop. The underlying free track remains
+    # editable even when the grip constraint takes over on a held interval.
+    track = [unroblox(unpack(v)) for v in p["poses"]]
+    if t.loop:
+        track.append(t.sample(t.n)[1][label])
+    for f, world in enumerate(track, 1):
+        if previous is not None and f - 1 not in steps:
+            guide.transform(
+                "", f - 1, [Matrix(mix(previous, world, u)) for u in (0.25, 0.5, 0.75)], prev
+            )
+        prev = put(obj, Matrix(world), f, prev)
+        previous = world
         hold = p["mount"].get(str(f))
         if hold and f not in t.air[label] and d["actors"][hold[0]]["step"][f - 1]:
             steps.add(f)
@@ -236,9 +248,43 @@ def make_prop(label, p, d, t, objects):
         r, k, offset = p["mount"][str(a)]
         local = Matrix(unroblox(unpack(offset)).tolist())
         grip = target(f"{label} / Grip {r} {k} {a}-{b}", local, objects[r][k], "PLAIN_AXES")
-        constrain_range(obj, grip, a, b, t.n, b in t.air[label])
+        # A new owner or a free prop must start moving immediately after the
+        # last drawing. Only a held exposure keeps following the old hand.
+        release = b not in steps
+        nxt = 1 if b == t.n and t.loop else b + 1
+        next_hold = t.holds[label].get(nxt)
+        if (
+            b not in steps
+            and b not in t.air[label]
+            and next_hold
+            and next_hold["part"] == mount["part"]
+        ):
+            other = Matrix(unroblox(unpack(p["mount"][str(nxt)][2])).tolist())
+            q = put(grip, local, b, None)
+            put(grip, other, b + 1, q)
+            offsets = Guide()
+            offsets.transform(
+                "",
+                b,
+                [Matrix(mix(np.array(local), np.array(other), u)) for u in (0.25, 0.5, 0.75)],
+                q,
+            )
+            offsets.apply(curves(grip))
+            # Releasing after b on this interval would lose the hand's motion.
+            release = False
+        constrain_range(obj, grip, a, b, t.n + int(t.loop), release)
     polish(obj, steps)
+    # Blender's automatic easing changes angular speed at a cut or release.
+    # Fit quaternion channels on the same grid as the player. Free translation
+    # is linear except for vertical projectile acceleration below.
+    guide.rows.pop("location", None)
+    guide.apply(curves(obj))
     for curve in curves(obj):
+        if curve.data_path == "location":
+            for key in curve.keyframe_points:
+                if key.interpolation != "CONSTANT":
+                    key.interpolation = "LINEAR"
+            curve.update()
         if curve.data_path != "location" or curve.array_index != 2:
             continue
         keys = curve.keyframe_points
@@ -280,12 +326,20 @@ def validate(sc, t, objects, props):
             raise ValueError("Camera field of view changed")
     # Validate the visible block surfaces between delivery frames as well.
     # The virtual loop endpoint must carry the body into its next stride.
-    curve_checks = 0
-    max_curve = max_lens = max_fov = 0.0
+    curve_checks = prop_checks = 0
+    max_curve = max_lens = max_fov = max_prop = 0.0
     for i in range(t.n if t.loop else t.n - 1):
         for u in (0.25, 0.5, 0.75):
             sc.frame_set(i + 1, subframe=u)
-            body, _, lens, fov = t.sample(i + u)
+            body, items, lens, fov = t.sample(i + u)
+            for label, obj in props.items():
+                error = float(np.max(abs(np.array(obj.matrix_world) - items[label])))
+                if not math.isfinite(error) or error > 0.00025:
+                    raise ValueError(
+                        f"Between keys prop {label} F{i + 1 + u:g} differs by {error:.6f}"
+                    )
+                max_prop = max(max_prop, error)
+                prop_checks += 1
             max_lens = max(max_lens, float(np.max(abs(np.array(sc.camera.matrix_world) - lens))))
             max_fov = max(max_fov, abs(math.degrees(sc.camera.data.angle_y) - fov))
             for role, row in body.items():
@@ -354,6 +408,8 @@ def validate(sc, t, objects, props):
         "maxFovDegrees": max_fov,
         "betweenGripChecks": grip_checks,
         "maxGripDifference": grip_error,
+        "betweenPropChecks": prop_checks,
+        "maxPropDifference": max_prop,
         "maxFlightDifference": flight_error,
     }
 

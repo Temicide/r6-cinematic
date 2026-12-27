@@ -2025,6 +2025,50 @@ assert s.camera.get('r6_shot')==1
         invoke(root, "study", "bad", "--clip", "clip.mov", "--end", "2", fail="exclusive")
         self.assertFalse((root / "bad").exists())
 
+    @unittest.skipUnless(BLENDER, "add --blender to evaluate a free prop and changing grip")
+    def test_played_free_spin_switch_and_release(self):
+        d = simple(16) | {"cadence": "smooth"}
+        d["props"] = {
+            "Light": {
+                "shape": "sphere",
+                "size": [0.6] * 3,
+                "keys": {
+                    "1": [0, 0, 5, 0, 0, 0],
+                    "5": [0, 0, 5, 0, 0, 0],
+                    "7": [0, 0.25, 5, 0, 10, 145],
+                    "16": [1, 0, 5, 0, 15, 153],
+                },
+            },
+            "Baton": {
+                "size": [0.2, 0.2, 0.5],
+                "keys": {"1": [1.5, 1, 3, 0, 0, 0], "16": [1.5, 2, 4, -20, 20, 10]},
+                "mounts": [
+                    {"part": "Lead.right_arm", "from": 1, "to": 5, "offset": [0, 0, -0.25]},
+                    {
+                        "part": "Lead.right_arm",
+                        "from": 6,
+                        "to": 11,
+                        "offset": [0, 0.1, -0.2],
+                        "rotate": [0, 47, 0],
+                    },
+                ],
+            },
+        }
+        folder = self.work / "objects"
+        folder.mkdir()
+        write(folder / "motion.json", d)
+        write(folder / "tracks.json", record(Take(d)))
+        result = subprocess.run(
+            isolated()
+            + ["--python", str(SCRIPTS / "blender_scene.py"), "--", str(folder), "640", "4"],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-1400:])
+        qa = load(folder / "blender.json")
+        self.assertEqual(qa["betweenPropChecks"], 90)
+        self.assertLess(qa["maxPropDifference"], 0.00025)
+
     @unittest.skipUnless(BLENDER, "add --blender to edit the grips and body")
     def test_blender_grip_and_planted_edit(self):
         root = self.work
@@ -2081,6 +2125,8 @@ assert s.camera.get('r6_shot')==1
         file = dest / "NightShift.blend"
         qa = load(dest / "blender.json")
         self.assertEqual(qa["betweenGripChecks"], 188)
+        self.assertEqual(qa["betweenPropChecks"], 285)
+        self.assertLess(qa["maxPropDifference"], 0.00025)
         self.assertEqual([r["samples"] for r in qa["world"]], [173, 173, 381, 381, 381, 173, 17])
         self.assertGreater(qa["world"][-1]["accumulated_degrees"], 1.0)
         code = """import bpy
@@ -2270,6 +2316,7 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath('//../../polish.blend'))
 
 
 from capture_checks import CaptureTests  # noqa: F401
+from scene_checks import SceneTests  # noqa: F401
 from reference_checks import ReferenceTests, MovementTests, ContactTests, GatherTests, ActionTests  # noqa: F401
 
 if __name__ == "__main__":

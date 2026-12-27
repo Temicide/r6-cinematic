@@ -68,14 +68,14 @@ class Take:
     def __init__(self, data):
         fields(
             data,
-            "name fps frames loop mode priority actors props shots events contacts pins timing cadence aspect beats notes stage source story checks",
+            "name fps frames loop mode priority actors props shots events contacts pins timing cadence aspect beats notes stage source story checks visibility",
             "motion",
         )
         if not isinstance(data.get("source", {}), dict):
             raise ValueError("source should be an object from study, or omit it for an original")
         if not isinstance(data.get("notes", ""), str):
             raise ValueError("notes must be a string")
-        for key in ("shots", "pins", "timing", "contacts", "beats"):
+        for key in ("shots", "pins", "timing", "contacts", "beats", "visibility"):
             if key in data and not isinstance(data[key], list):
                 raise ValueError(f"{key} should be a list")
         if "events" in data and not isinstance(data["events"], dict):
