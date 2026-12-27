@@ -183,7 +183,7 @@ def capture(p, output, mapping=None):
         row = read(int(tick), tick % 1.0)
         return (
             {(r, k): unpack(row["poses"][r][k]) for r, k in parts},
-            {key: (unpack(row["props"][key])[:3, 3], radii[key]) for key in spheres},
+            {key: (unpack(row["props"][key]), radii[key]) for key in spheres},
         )
 
     report = sample(t.data.get("checks", []), 1, t.n, measured)

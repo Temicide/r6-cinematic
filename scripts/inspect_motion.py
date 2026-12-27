@@ -435,6 +435,34 @@ def body_check(t, r, report):
         endjump = max(angle(rows[-1][p], t.raw[r][t.n][p]) for p in PARTS)
         if endjump > max(20, largest * 1.45):
             report.add("seam", r, t.n, "The seam is faster than the rest of the cycle.", False)
+    # A wrist touching the torso can disguise an unsupported shoulder.
+    # Flag this even for an older take with no explicit assembly rule. An
+    # assembly commitment adds quarter-frame checks and hard limits.
+    from rig_clearance import upper_gap, fraction, HALF
+
+    torso_track = np.array([row["torso"] for row in rows])
+    for part in PARTS[2:]:
+        if part not in t.spec[r].get("mask", PARTS):
+            continue
+        track = np.array([row[part] for row in rows])
+        separated = upper_gap(track, torso_track)
+        buried = fraction(track, torso_track, HALF["torso"])
+        for f in np.flatnonzero(separated > 0.075):
+            report.add(
+                "attachment",
+                label(part),
+                int(f + 1),
+                "The upper half misses the torso. Inspect the joint from the side.",
+                False,
+            )
+        for f in np.flatnonzero(buried > 0.30):
+            report.add(
+                "burial",
+                label(part),
+                int(f + 1),
+                "Over 30% of the distal half is inside the torso. Inspect from two views.",
+                False,
+            )
     report.metrics[r] = dict(
         native=True,
         drawings=len(set(src)),

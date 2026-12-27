@@ -96,7 +96,7 @@ def neck_bend(chest, head):
     return np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), (a * b).sum(axis=1)))
 
 
-def check_beats(checks, actors, targets, first=1, partial=False, radii=None):
+def check_beats(checks, actors, targets, first=1, partial=False, radii=None, turns=None):
     """Optional story facts against measured transforms. Z up, local X right and Y forward."""
     if not isinstance(checks, list):
         raise ValueError("checks must be a list of story beats")
@@ -106,10 +106,19 @@ def check_beats(checks, actors, targets, first=1, partial=False, radii=None):
 
     physical, checks = split(checks)
     last = first + len(next(iter(actors.values()))["torso"]) - 1
+    spheres = dict(targets)
+    for name, rotation in (turns or {}).items():
+        if name in spheres and any(
+            r["kind"] == "spin" and r.get("target") == name for r in physical
+        ):
+            track = np.tile(np.eye(4), (last - first + 1, 1, 1))
+            track[:, :3, 3] = spheres[name]
+            track[:, :3, :3] = np.asarray(rotation).reshape(-1, 3, 3)
+            spheres[name] = track
     issues = list(
         failures(
             evaluate(
-                physical, actors, targets, radii or {}, first=first, divisions=1, partial=partial
+                physical, actors, spheres, radii or {}, first=first, divisions=1, partial=partial
             )
         )
     )

@@ -2464,6 +2464,359 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(sample(rows, 4, 7, read, partial=True), [])
         self.assertEqual(sample(rows, 1, 1, read, partial=True)[1]["samples"], 1)
 
+    def cast(self, n=9):
+        positions = {
+            "torso": [0, 0, 3],
+            "head": [0, 0, 4.5],
+            "right_arm": [1.5, 0, 3],
+            "left_arm": [-1.5, 0, 3],
+            "right_leg": [0.5, 0, 1],
+            "left_leg": [-0.5, 0, 1],
+        }
+
+        def actor(x):
+            body = {}
+            for part, centre in positions.items():
+                m = np.tile(np.eye(4), (n, 1, 1))
+                m[:, :3, 3] = np.array(centre) + [x, 0, 0]
+                body[part] = m
+            return body
+
+        return {"Keeper": actor(0.0), "Runner": actor(6.0)}
+
+    def test_assembly_does_not_depend_on_the_camera_or_a_target(self):
+        from action_rules import evaluate, failures, require
+        from turn_wrist import change
+
+        rule = {"kind": "assembly", "role": "Keeper", "against": ["Runner"], "from": 1, "to": 3}
+
+        def run(bodies):
+            return evaluate([rule], bodies, {}, {})
+
+        pose = self.cast()
+        require(run(pose))
+        # The wrist still touches the torso. Its shoulder end is a stud away.
+        x = pose["Keeper"]["right_arm"]
+        x[3, :3, :3] = change(np.array([[0.0, np.pi / 2, 0.0]]))[0]
+        x[3, 0, 3] = 2.0
+        result = run(pose)
+        self.assertAlmostEqual(result[0]["right_arm_separation"]["value"], 0.0)
+        self.assertGreater(result[0]["right_arm_upper_gap"]["value"], 0.9)
+        self.assertEqual(result[0]["right_arm_upper_gap"]["frame"], 1.75)
+        with self.assertRaisesRegex(ValueError, "upper gap"):
+            require(result)
+        for part, location, keyword in [
+            ("right_arm", [0.0, 0.0, 3.0], "burial"),
+            ("right_arm", [0.7, 0, 4.6], "head/right arm overlap"),
+            ("left_leg", [0.05, 0, 1.0], "leg/left leg overlap"),
+            ("right_leg", [0.5, 0, 0.2], "floor depth"),
+            ("left_arm", [-1.86, 0.0, 3.0], "separation"),
+        ]:
+            pose = self.cast()
+            pose["Keeper"][part][5, :3, 3] = location
+            issues = run(pose)
+            self.assertTrue(
+                any(keyword in why and "F2.25" in why for _, _, why, _ in failures(issues)),
+                (keyword, issues),
+            )
+        pose = self.cast()
+        pose["Runner"]["left_arm"][2, :3, 3] = [1.7, 0, 3.0]
+        self.assertTrue(any("against Runner.left arm" in z[2] for z in failures(run(pose))))
+        with self.assertRaisesRegex(ValueError, "Unknown actor"):
+            run({"Keeper": pose["Keeper"]})
+        pose["Keeper"]["head"][7, 1, 1] = 1.05
+        with self.assertRaisesRegex(ValueError, "rigid"):
+            run(pose)
+
+    def test_separation_matches_oriented_box_projections(self):
+        from rig_clearance import gap as clearance
+        from turn_wrist import change
+
+        # Independent scalar test of the 15 possible directions, including
+        # exactly parallel faces. Positive means a clear gap.
+        rng = np.random.default_rng(22)
+        n = 36
+        a = np.tile(np.eye(4), (n, 1, 1))
+        b = a.copy()
+        for x in (a, b):
+            x[1:, :3, :3] = change(rng.normal(size=(n - 1, 3)))
+            x[:, :3, 3] = rng.normal(size=(n, 3))
+        sa = np.array([0.5, 0.5, 1.0])
+        sb = np.array([1.0, 0.5, 1.0])
+        from itertools import product
+
+        signs = np.array(list(product([-1.0, 1.0], repeat=3)))
+
+        def scalar(x, y):
+            u, v = x[:3, :3], y[:3, :3]
+            first = (signs * sa) @ u.T + x[:3, 3]
+            last = (signs * sb) @ v.T + y[:3, 3]
+            axes = [*u.T, *v.T, *[np.cross(i, j) for i in u.T for j in v.T]]
+
+            def dist(k):
+                p = first @ k
+                q = last @ k
+                return max(p.min() - q.max(), q.min() - p.max()) / np.linalg.norm(k)
+
+            return max(dist(k) for k in axes if np.linalg.norm(k) > 1.0e-6)
+
+        np.testing.assert_allclose(
+            clearance(a, sa, b, sb), [scalar(x, y) for x, y in zip(a, b)], atol=1.0e-9
+        )
+
+    def test_two_hands_can_touch_but_the_prop_is_off_centre(self):
+        from action_rules import evaluate, require
+
+        poses = self.cast()
+        rule = {
+            "kind": "align",
+            "role": "Keeper",
+            "part": "right_arm",
+            "partner": "left_arm",
+            "target": "Orb",
+            "from": 1,
+            "to": 3,
+            "axes": "xy",
+            "limit": 0.025,
+        }
+        points = np.tile([0.0, 0.0, 2.0], (9, 1))
+
+        def run(rules):
+            return evaluate(rules, poses, {"Orb": points}, {"Orb": 1.0})
+
+        grips = [
+            {
+                **{k: v for k, v in rule.items() if k not in ("partner", "axes", "limit")},
+                "part": key,
+                "kind": "gap",
+                "min": -0.005,
+                "max": 0.005,
+            }
+            for key in ("left_arm", "right_arm")
+        ]
+        points[4, 1] = 0.28
+        require(run(grips))
+        with self.assertRaisesRegex(ValueError, "alignment xy 0.28000 studs at F2"):
+            require(run(grips + [rule]))
+        points[4, 1] = 0.0
+        require(run([rule, *grips]))
+        height = {**rule, "axes": "z"}
+        height.pop("partner")
+        points[7, 2] += 0.5
+        with self.assertRaisesRegex(ValueError, "alignment z"):
+            require(run([height]))
+        with self.assertRaises(ValueError):
+            run([{**rule, "partner": "right_arm"}])
+        with self.assertRaises(ValueError):
+            run([{**rule, "axes": "zxz"}])
+
+    def test_turn_rate_and_apex_do_not_excuse_an_unplanned_pause(self):
+        from action_rules import evaluate, require
+        from turn_wrist import change
+
+        n = 25
+        pose = self.cast(n)
+        slow = {
+            "kind": "pace",
+            "role": "Keeper",
+            "part": "torso",
+            "from": 1,
+            "to": 7,
+            "min": 0.015,
+            "window": 2,
+            "travel": 0.32,
+        }
+        glance = {"kind": "pace", "role": "Keeper", "part": "head", "from": 1, "to": 7, "turn": 2}
+        x = pose["Keeper"]["torso"]
+        x[:, 2, 3] += 1.0 - (np.arange(n) / 4.0 - 3.0) ** 2 / 24.0
+
+        def run():
+            return evaluate([slow, glance], pose, {}, {})
+
+        require(run())
+        z = x.copy()
+        x[8:17] = x[8]
+        with self.assertRaisesRegex(ValueError, "minimum path"):
+            require(run())
+        x[:] = z
+        pose["Keeper"]["head"][15, :3, :3] = change(np.array([[0.08, 0, 0]]))[0]
+        with self.assertRaisesRegex(ValueError, "turn rate .*F4.75"):
+            require(run())
+        with self.assertRaises(ValueError):
+            evaluate([{**slow, "window": 8}], pose, {}, {})
+
+    def test_spin_uses_signed_world_steps_through_wraps_and_rejects_reversals(self):
+        from action_rules import sample, require
+        from turn_wrist import change
+
+        rule = {
+            "kind": "spin",
+            "target": "Orb",
+            "axis": [1, 0, 0],
+            "min": 6,
+            "max": 12,
+            "wobble": 0.08,
+            "from": 1,
+            "to": 6,
+        }
+
+        def turn(f, parts, props):
+            a = np.radians(170.0 + (f - 1.0) * 10)
+            m = np.eye(4)
+            m[:3, :3] = change(np.array([[a, 0, 0]]))[0] @ change(np.array([[0.0, 0.52, 0.0]]))[0]
+            return {}, {"Orb": (m, 0.5)}
+
+        results = sample([rule], 1, 6, turn)
+        require(results)
+        self.assertEqual(results[0]["accumulated_degrees"], 50.0)
+
+        def broken(f, parts, props):
+            return turn(f - 0.4 if f == 4.25 else f, parts, props)
+
+        with self.assertRaisesRegex(ValueError, "least spin -6.00000.*F4.25"):
+            require(sample([rule], 1, 6, broken))
+        with self.assertRaises(ValueError):
+            sample([rule], 1, 6, lambda *x: ({}, {"Orb": ([1, 2, 3], 0.5)}))
+        with self.assertRaises(ValueError):
+            sample([{**rule, "axis": [0, 0, 0]}], 1, 6, turn)
+
+    def test_partial_arm_recovery_distrusts_a_single_isolated_reading(self):
+        from seat_sleeve import evidence
+
+        def pose(f):
+            return {
+                "projection": [0.0, 11.0, 2.0, 0.0, 0.0, 2.0, 55.0, 0.0],
+                "uv": {
+                    "neck": [0.5, 0.41],
+                    "hip": [0.5, 0.62],
+                    "right_shoulder": [0.42, 0.42],
+                    "right_elbow": [0.405, 0.54],
+                    "right_wrist": [0.39 + f * 0.0008, 0.65],
+                },
+            }
+
+        rows = {f: pose(f) for f in range(1, 32)}
+        plan = {"fps": 40, "aspect": 1.25}
+        for i in (13, 14, 16, 17):
+            rows[i]["uv"].pop("right_wrist")
+        rows[15]["uv"]["right_wrist"] = [0.7, 0.18]
+
+        def run():
+            return evidence(rows, plan, 0, slice(0, len(rows)))
+
+        origins, rays, hang, seen = run()
+        self.assertFalse(seen[12:17].any())
+        self.assertGreater(hang[14], 0.8)
+        self.assertLess(np.linalg.norm(rays[14] - rays[13]), 0.003)
+        self.assertEqual(rows[15]["uv"]["right_wrist"], [0.7, 0.18])
+        rows[15]["corrected"] = {"right_wrist": True}
+        self.assertIsNone(run())
+        rows[15].pop("corrected")
+        for f in range(8, 22):
+            rows[f]["uv"].pop("right_wrist", None)
+        self.assertIsNone(run())
+
+    def test_hidden_arc_reseats_only_the_reversed_sleeve(self):
+        from seat_sleeve import repair, matrices
+        from rig_clearance import upper_gap
+        from turn_wrist import change
+        from print_roll import angles
+
+        n = 54
+        body = self.cast(n)["Keeper"]
+        # Hold a neutral stance. The wrong solve aims the upper half away
+        # from the torso for six frames while the lower half still touches.
+        block = body["right_arm"]
+        block[23:29, :3, :3] = change(np.array([[0.0, 1.35, 0.0]]))[0]
+        block[23:29, 0, 3] = 0.96 + abs(block[23:29, 0, :3]) @ [0.5, 0.5, 1.0]
+
+        def pair(name):
+            return body[name][:, :3, 3], body[name][:, :3, :3]
+
+        def uv(x, z):
+            return [0.5 - x / (1.25 * 11.0), 0.5 - (z - 3.0) / 11.0]
+
+        limbs = [pair(k) for k in ("right_leg", "left_leg", "right_arm", "left_arm")]
+        rows = {}
+        for i in range(n):
+            pts = {
+                "neck": uv(0.0, 4.0),
+                "hip": uv(0.0, 2.0),
+                "right_wrist": uv(1.5, 2.0),
+                "right_elbow": uv(1.48, 3.0),
+                "right_shoulder": uv(1.27, 4.0),
+            }
+            if 24 <= i < 28:
+                pts.pop("right_wrist")
+            rows[i + 1] = {
+                "uv": pts,
+                "projection": np.array(
+                    [0.0, 11.0, 3.0, 0.0, 0.0, 3.0, np.degrees(2 * np.arctan(0.5)), 0.0]
+                ),
+            }
+        plan = {"fps": 50, "pins": [1], "cuts": [1], "aspect": 1.25}
+        args = (*pair("torso"), *pair("head"), limbs, rows)
+        backup = {k: v.copy() for k, v in body.items()}
+        for lock in [dict(holds=[(25, 26)]), dict(pins=[25])]:
+            self.assertFalse(repair(*args, plan | lock))
+            np.testing.assert_array_equal(block, backup["right_arm"])
+        self.assertGreater(upper_gap(block, body["torso"]).max(), 0.15)
+        changes = repair(*args, plan)
+        self.assertEqual(len(changes), 1)
+        part, lo, hi = changes[0]
+        self.assertEqual(part, "right_arm")
+        self.assertLess(upper_gap(matrices(limbs[2]), body["torso"]).max(), 0.035)
+        self.assertLess(np.degrees(angles(block[:, :3, :3])).max(), 10)
+        for name, old in backup.items():
+            if name != part:
+                np.testing.assert_array_equal(old, body[name])
+            else:
+                np.testing.assert_array_equal(old[: lo - 1], block[: lo - 1])
+                np.testing.assert_array_equal(old[hi:], block[hi:])
+
+    def test_hip_repair_preserves_the_print_floor_and_release(self):
+        from hip_roll import repair, footprint
+        from turn_wrist import change
+        from print_roll import angles
+
+        n = 24
+        body = self.cast(n)["Keeper"]
+        for name in ("torso", "head", "right_arm", "left_arm"):
+            body[name][:, 2, 3] += 0.13
+            body[name][14:, 2, 3] += 0.11
+        body["right_leg"][:, 0, 3] = 0.53
+
+        def pair(name):
+            return body[name][:, :3, 3], body[name][:, :3, :3]
+
+        limbs = [pair(k) for k in ("right_leg", "left_leg", "right_arm", "left_arm")]
+        pos, rot = limbs[1]
+        rot[:11] = change(np.array([[-0.51, 0.0, 0.0]]))[0]
+        pos[:] = [-0.53, -0.30, 0.0] + rot[:, :, 2]
+        pos[:, 2] = abs(rot[:, 2]) @ [0.5, 0.5, 1.0] + np.clip(np.arange(n) - 13, 0, 4) * 0.12
+        floor = footprint((pos, rot))
+        tip = pos - rot[:, :, 2]
+        old = body["left_leg"].copy()
+        plan = {"fps": 50, "pins": [1], "cuts": [1]}
+        rows = {i + 1: dict(method="2d") for i in range(n)}
+        stance = [{"part": "left_leg", "from": 8, "to": 14}]
+        args = (*pair("torso"), *pair("head"), limbs, rows)
+        for exclude in [
+            dict(pins=[12]),
+            dict(holds=[(11, 12)]),
+            dict(cuts=[1, 12]),
+            dict(flights=[{"from": 14, "to": 19}]),
+        ]:
+            self.assertFalse(repair(*args, plan | exclude, stance))
+            np.testing.assert_array_equal(old, body["left_leg"])
+        self.assertGreater(np.degrees(angles(rot)).max(), 28)
+        corrections = repair(*args, plan, stance)
+        self.assertEqual(len(corrections), 1)
+        self.assertLess(np.degrees(angles(rot)).max(), 10)
+        np.testing.assert_allclose(footprint((pos, rot)), floor, atol=1.0e-7)
+        np.testing.assert_allclose((pos - rot[:, :, 2])[:, :2], tip[:, :2], atol=1.0e-7)
+        np.testing.assert_array_equal(old[:8], body["left_leg"][:8])
+
 
 if __name__ == "__main__":
     unittest.main()

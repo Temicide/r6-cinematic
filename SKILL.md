@@ -17,7 +17,7 @@ Under `## Story`, name the start, the actor's own left or right, the action, the
 
 **Use the existing colour-coded rig.** Keep the six parts at native size. Use the original face colours to check roll and contact. Skip avatar creation, clothing, new meshes, textures and sets. Reuse requested game props and existing actors for the playback check.
 
-**Check the agreed action in 3D.** Use [world checks and rig setup](references/action.md) before blocking. Pin the actor, contact hand, facing, support, object clearance and deliberate holds in `motion.json`. Verify the actual curves between keys, even when the lens hides a mistake.
+**Check the agreed action in 3D.** Use [world checks and rig setup](references/action.md) before blocking. Pin the actor, contact hand, facing, support, object clearance and deliberate holds in `motion.json`. For multi-actor staging add `assembly` to every role and check each pair. Use `align` alongside `gap` for a hand or two-arm platform, `spin` for a round prop and `pace` for a slow interval. Verify the actual curves between keys, even when the lens hides a mistake.
 
 **Choose the action before the method.** Use [the movement guide](references/capture.md) for acting, travel, dance, combat, tools, partner work, jumps, crawling and floor recovery. Identify what must move, what must stay planted and when control returns. A written brief, a drawing, a clip, an existing performance and a measured skeleton each need different evidence. For an articulated humanoid BVH run `mocap` on the existing rig, then watch the recorded skeleton beside the actual R6 take. Keep purposeful holds and the actor’s own left and right. Use the [playback and posing guide](references/direction.md) to make the artistic decisions.
 

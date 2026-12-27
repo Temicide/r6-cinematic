@@ -2052,6 +2052,28 @@ assert s.camera.get('r6_shot')==1
                 "from": 1,
                 "to": 44,
             },
+            {"kind": "assembly", "role": "Courier", "from": 1, "to": 96, "against": ["Unit"]},
+            {"kind": "assembly", "role": "Unit", "from": 1, "to": 96},
+            {"kind": "pace", "role": "Courier", "part": "head", "from": 1, "to": 96, "turn": 62},
+            {
+                "kind": "align",
+                "role": "Courier",
+                "part": "right_arm",
+                "target": "Core",
+                "axes": "xyz",
+                "from": 1,
+                "to": 44,
+                "limit": 0.421,
+            },
+            {
+                "kind": "spin",
+                "axis": [1, 0, 0],
+                "from": 56,
+                "to": 60,
+                "target": "Core",
+                "max": 30,
+                "tolerance": 0.04,
+            },
         ]
         write(path, data)
         invoke(root, "build", "duo", "--stills-only")
@@ -2059,7 +2081,8 @@ assert s.camera.get('r6_shot')==1
         file = dest / "NightShift.blend"
         qa = load(dest / "blender.json")
         self.assertEqual(qa["betweenGripChecks"], 188)
-        self.assertEqual([r["samples"] for r in qa["world"]], [173, 173])
+        self.assertEqual([r["samples"] for r in qa["world"]], [173, 173, 381, 381, 381, 173, 17])
+        self.assertGreater(qa["world"][-1]["accumulated_degrees"], 1.0)
         code = """import bpy
 from mathutils import Quaternion, Vector
 sc=bpy.context.scene

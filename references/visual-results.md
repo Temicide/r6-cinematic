@@ -155,3 +155,17 @@ After scoring the six performances above we used them for development. We kept t
 **Dribble and kneel.** In the dribble the largest one-frame turn of the free arm across frames 66–117 fell from 34.65° to 8.85°. In the kneel the left foot tip moved 0.375 stud across frames 24–67, down from 1.729. A faster descent helped the body settle lower but doubled the largest one-frame torso movement during the entry from 0.111 to 0.221 stud.
 
 There is still a 1.69-stud slide on one interval. A near tie between two peaks in another performance leaves a 130-frame timing error by the highest-wrist measure. Inspect local beats independently. Studio passed 50,862 block comparisons across the six final exports with a maximum between-tick difference of 0.00325 stud or less. Five exports matched their previous Studio-tested bytes exactly. We retested the changed catch. These results cover familiar fixed-camera footage. Keep a separate set of unseen performances for selection checks.
+
+## Occluded sleeve and a loaded hip
+
+This was a diagnostic on one already studied 200-frame, 50 Hz live-action soccer performance from ASPset-510. It is development evidence. The input measurements and cropped camera were identical. The first replay had a hand touching the trunk while its upper sleeve missed the chest. A separate planted leg snapped 34.9° in one drawing. The arm revision used the surrounding low wrist trajectory. The leg revision kept the planted end over the same print and retained each sole clearance through release. All three builds kept the same camera.
+
+| Reopened take | Worst right wrist error | Left ankle error over frames 8–18 | Largest loaded leg turn at that beat | Endpoints within 5% |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 13.20% | 1.98% | 34.87° | 713/800 |
+| Sleeve only | 8.30% | 1.98% | 34.87° | 713/800 |
+| Sleeve and leg | 8.30% | 1.39% | 7.42° | 713/800 |
+
+Errors are in picture heights against the independently recorded joints. The worst unsupported upper-arm gap fell from 0.517 studs to zero. The old take dropped the chest 0.056 studs between drawings 11 and 12. The revised support removed that dip. The ankle centre moved horizontally by under 0.00002 studs during the prescribed plant. Each of the three Studio client playbacks passed 8,400 transform comparisons in an isolated place.
+
+The total endpoint hit count did not change. The new right wrist was worse on drawing 53, moving from 4.90% to 7.62% error, and better on drawing 58, moving from 12.09% to 4.18%. Inspect the whole turn from the side and overhead as well as through the delivery lens. This small experiment establishes neither generalization to new footage nor the quality of a game integration.

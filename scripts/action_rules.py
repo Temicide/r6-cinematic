@@ -6,18 +6,63 @@ quarter frames for a final result. A projected coincidence is insufficient.
 
 import numpy as np
 
-KINDS = {"heading", "gap", "plant", "still"}
-SHAPE = {
-    "torso": (1.0, 0.5, 1.0),
-    "head": (0.62, 0.6, 0.56),
-    **{part: (0.5, 0.5, 1.0) for part in ("right_arm", "left_arm", "right_leg", "left_leg")},
-}
+from rig_clearance import HALF as SHAPE, assembly, rigid
+from motion_limits import pace, spin
+
 FIELDS = {
+    "assembly": {"against", "floor"},
+    "align": {"target", "axes", "partner", "offset", "limit"},
+    "pace": {"min", "travel", "turn", "window"},
+    "spin": {"axis", "target", "min", "max", "tolerance", "wobble"},
     "heading": {"target", "limit"},
     "gap": {"target", "min", "max", "closing", "reopen"},
     "plant": {"limit", "height", "floor"},
     "still": {"limit", "degrees"},
 }
+
+
+KINDS = set(FIELDS)
+SPHERES = {"gap", "align", "spin"}
+
+
+def rivals(rule):
+    against = rule.get("against", [])
+    if (
+        not isinstance(against, list)
+        or not all(isinstance(x, str) and x for x in against)
+        or len(set(against)) != len(against)
+        or rule.get("role") in against
+    ):
+        raise ValueError("Use a list of distinct partners for against")
+    return against
+
+
+def actor_part(rule):
+    kind = rule["kind"]
+    if kind == "spin":
+        if "role" in rule or "part" in rule:
+            raise ValueError("For spin name the spherical target, without an actor or part")
+        t = rule.get("target")
+        if not isinstance(t, str) or not t:
+            raise ValueError("Name the spinning sphere")
+        return t, "rotation"
+    if kind == "assembly" and "part" in rule:
+        raise ValueError("An assembly check covers every block of the role")
+    role = rule.get("role")
+    part = rule.get("part", None if kind in ("plant", "gap", "align") else "torso")
+    if not isinstance(role, str) or not isinstance(part, str) or part not in SHAPE:
+        raise ValueError("World check needs an actor and a supported R6 part")
+    return role, part
+
+
+def paired(rule, part):
+    other = rule.get("partner")
+    if "partner" in rule and (
+        part not in ("left_arm", "right_arm", "left_leg", "right_leg")
+        or other != ("left_" if part.startswith("right") else "right_") + part.split("_")[1]
+    ):
+        raise ValueError("The partner must be the opposite arm or leg")
+    return other
 
 
 def split(checks):
@@ -58,8 +103,11 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
     if not rules:
         return []
     if not actors:
-        raise ValueError("World checks require a staged actor")
-    count = len(next(iter(actors.values()))["torso"])
+        if any(r["kind"] != "spin" for r in rules):
+            raise ValueError("World checks require a staged actor")
+        count = len(targets.get(actor_part(rules[0])[0], []))
+    else:
+        count = len(next(iter(actors.values()))["torso"])
     if count == 0 or (count - 1) % divisions:
         raise ValueError("Incomplete world sample grid")
     last = first + (count - 1) // divisions
@@ -78,29 +126,43 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
             if not partial:
                 raise ValueError(f"Check F{a}–{b} outside F{first}–{last}")
             a, b = max(a, first), min(b, last)
-        who = rule.get("role")
-        part = rule.get("part", "torso" if kind in ("heading", "still") else None)
-        if (
-            not isinstance(who, str)
-            or who not in actors
-            or not isinstance(part, str)
-            or part not in SHAPE
-            or part not in actors[who]
-        ):
-            raise ValueError(f"Unknown actor or part in {kind} check")
-        section = slice((a - first) * divisions, (b - first) * divisions + 1)
-        m = np.asarray(actors[who][part], float)
-        if m.shape != (count, 4, 4):
-            raise ValueError("Missing body samples")
-        m = m[section]
-        r = m[:, :3, :3]
-        if (
-            not np.isfinite(m).all()
-            or np.max(abs(np.linalg.det(r) - 1.0)) > 0.002
-            or np.max(abs(r.transpose(0, 2, 1) @ r - np.eye(3))) > 0.002
-        ):
-            raise ValueError(f"Expected a rigid {who}.{part} at F{a}–{b}")
+        who, part = actor_part(rule)
         t = rule.get("target")
+        section = slice((a - first) * divisions, (b - first) * divisions + 1)
+
+        def body(person, block):
+            track = actors.get(person, {}).get(block)
+            if track is None:
+                raise ValueError(f"Unknown actor or part {person}.{block} in {kind} check")
+            full = np.asarray(track, float)
+            if full.shape != (count, 4, 4):
+                raise ValueError(f"Missing {person}.{block} samples")
+            return rigid(full[section], f"{person}.{block} at F{a}–{b}")
+
+        if kind in SPHERES:
+            if not isinstance(t, str) or t not in targets or t not in radii:
+                raise ValueError(f"Use an existing spherical prop for {kind}")
+            prop = np.asarray(targets[t], float)
+            if (
+                prop.shape not in ((count, 3), (count, 4, 4))
+                or not np.isfinite(prop[section]).all()
+            ):
+                raise ValueError("Missing prop samples")
+            radius = np.asarray(radii[t], float)
+            if radius.ndim and radius.shape != (count,):
+                raise ValueError("Expected a radius per sample")
+            if radius.ndim:
+                radius = radius[section]
+            if not np.isfinite(radius).all() or np.min(radius) <= 0:
+                raise ValueError("Invalid prop radius")
+            positions = prop[section] if prop.ndim == 2 else prop[section, :3, 3]
+        if kind == "spin":
+            if prop.ndim != 3:
+                raise ValueError("Spin requires evaluated spherical prop rotations")
+            m = rigid(prop[section], f"{t} at F{a}–{b}")
+        else:
+            m = body(who, part)
+        r = m[:, :3, :3]
         issues = []
         record = dict(
             role=who, part=part, kind=kind, first=a, last=b, samples=len(m), issues=issues
@@ -119,7 +181,8 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
             invalid = values > limit + 1.0e-6 if upper else values < limit - 1.0e-6
             if np.any(invalid):
                 ticks = np.flatnonzero(invalid)
-                message = f"{who}.{part} {name.replace('_', ' ')} {worst:.5f} {units} at F{frame:g}, expected {'at most' if upper else 'at least'} {limit:g}."
+                subject = who if kind == "assembly" else f"{who}.{part}"
+                message = f"{subject} {name.replace('_', ' ')} {worst:.5f} {units} at F{frame:g}, expected {'at most' if upper else 'at least'} {limit:g}."
                 issues.append(
                     dict(
                         message=message,
@@ -129,7 +192,53 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
                     )
                 )
 
-        if kind == "heading":
+        if kind == "assembly":
+
+            def six(person):
+                return {k: body(person, k) for k in SHAPE}
+
+            assembly(
+                six(who),
+                {x: six(x) for x in rivals(rule)},
+                number(rule.get("floor", 0), "floor"),
+                check,
+            )
+        elif kind == "spin":
+            record["target"] = t
+            spin(rule, r, divisions, check, record, number)
+        elif kind == "pace":
+            pace(rule, m, divisions, check, record, number)
+        elif kind == "align":
+            if part not in ("left_arm", "right_arm", "left_leg", "right_leg"):
+                raise ValueError("Align the end of an arm or leg")
+            axes = rule.get("axes")
+            if (
+                not isinstance(axes, str)
+                or not axes
+                or len(set(axes)) != len(axes)
+                or set(axes) - set("xyz")
+            ):
+                raise ValueError("Choose alignment axes from x, y and z")
+            which = ["xyz".index(letter) for letter in axes]
+            point = m[:, :3, 3] - r[:, :, 2]
+            partner = paired(rule, part)
+            if partner:
+                other = body(who, partner)
+                point = 0.5 * (point + other[:, :3, 3] - other[:, :3, 2])
+                record["partner"] = partner
+            v = rule.get("offset", [0] * len(axes))
+            if not isinstance(v, list) or len(v) != len(axes):
+                raise ValueError("Give one world offset per alignment axis")
+            offset = np.array([number(x, "offset") for x in v])
+            error = np.linalg.norm((positions - point)[:, which] - offset, axis=1)
+            record["target"] = t
+            check(
+                "alignment_" + axes,
+                error,
+                number(rule.get("limit"), "alignment limit", low=0),
+                "studs",
+            )
+        elif kind == "heading":
             # A world direction is distinct from following an actor, lens or prop.
             if not isinstance(t, list) or len(t) not in (2, 3):
                 raise ValueError("Heading target is a horizontal world direction [x, y].")
@@ -144,19 +253,7 @@ def evaluate(checks, actors, targets, radii, *, first=1, divisions=4, partial=Fa
             error = np.degrees(np.arccos(np.clip(fwd @ v, -1.0, 1.0)))
             check("heading", error, limit, "degrees")
         elif kind == "gap":
-            if not isinstance(t, str) or t not in targets or t not in radii:
-                raise ValueError(f"Use an existing spherical prop for the gap to {t}")
-            points = np.asarray(targets[t], float)
-            if points.shape != (count, 3):
-                raise ValueError("Missing prop samples")
-            radius = np.asarray(radii[t], float)
-            if radius.ndim and radius.shape != (count,):
-                raise ValueError("Expected a radius per sample")
-            if radius.ndim:
-                radius = radius[section]
-            if not np.isfinite(radius).all() or np.min(radius) <= 0:
-                raise ValueError("Invalid prop radius")
-            values = gap(m, points[section], radius, part)
+            values = gap(m, positions, radius, part)
             record["target"] = t
             if not {"min", "max", "closing"} & set(rule):
                 raise ValueError("A gap needs min, max or closing")
@@ -258,18 +355,22 @@ def sample(checks, first, last, read, *, partial=False):
         parts = set()
         spheres = set()
         for rule in selection:
-            role = rule.get("role")
-            part = rule.get("part", "torso" if rule["kind"] in ("heading", "still") else None)
-            if not isinstance(role, str) or not isinstance(part, str) or part not in SHAPE:
-                raise ValueError("World check needs an actor and a supported R6 part")
-            parts.update(((role, part), (role, "torso")))
-            if rule["kind"] == "gap":
+            role, part = actor_part(rule)
+            kind = rule["kind"]
+            if kind != "spin":
+                parts.update(((role, part), (role, "torso")))
+            if kind == "align" and paired(rule, part):
+                parts.add((role, rule["partner"]))
+            if kind == "assembly":
+                parts.update((r, k) for r in [role, *rivals(rule)] for k in SHAPE)
+            if kind in SPHERES:
                 if not isinstance(rule.get("target"), str):
                     raise ValueError("Gap target must name a sphere")
                 spheres.add(rule["target"])
         actors = {role: {} for role, k in parts}
         count = 4 * (stop - start) + 1
-        points = {k: np.empty((count, 3)) for k in spheres}
+        spinning = {r["target"] for r in selection if r["kind"] == "spin"}
+        points = {k: np.empty((count, 4, 4) if k in spinning else (count, 3)) for k in spheres}
         radii = {k: np.empty(count) for k in spheres}
         for role, k in parts:
             actors[role][k] = np.empty((count, 4, 4))
@@ -280,7 +381,13 @@ def sample(checks, first, last, read, *, partial=False):
                 for role, k in parts:
                     actors[role][k][i] = bodies[role, k]
                 for key in spheres:
-                    points[key][i], radii[key][i] = objects[key]
+                    data, radii[key][i] = objects[key]
+                    matrix = np.asarray(data, float)
+                    if matrix.shape == (4, 4) and key not in spinning:
+                        matrix = matrix[:3, 3]
+                    if matrix.shape != points[key].shape[1:]:
+                        raise ValueError(f"Wrong shape for {key} samples at F{tick:g}")
+                    points[key][i] = matrix
             except KeyError as exc:
                 raise ValueError(f"Missing actor, part or sphere {exc} at F{tick:g}") from exc
         rows = evaluate(selection, actors, points, radii, first=start, partial=partial)
@@ -305,7 +412,7 @@ def planned(t):
         poses, props, _, _ = t.sample(tick - 1.0)
         return (
             {(r, k): poses[r][k] for r, k in parts},
-            {label: (props[label][:3, 3], radii[label]) for label in spheres},
+            {label: (props[label], radii[label]) for label in spheres},
         )
 
     return sample(rules, 1, t.n, read)

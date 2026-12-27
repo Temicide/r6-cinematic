@@ -38,3 +38,35 @@ A full Blender check samples the actual curves every quarter frame, including be
 ## Portable take
 
 Put `checks` at the top level of `motion.json`. See [story checks](motion.md#check-the-story-in-3d) for a moving target, gaze, neck and handoff. Inspect `world` in the build's `blender.json` and reopen the saved file with `build --edited`. A fast planning pass has no Blender evidence.
+
+## Check attachment, shared action and movement
+
+Add just the commitments required by the story to the same `checks` list. For a staged comparison, check every role over the whole physical scene, including the frames when they disappear behind someone else. The following independent examples assume a courier, a runner and an orb.
+
+```json
+{
+  "checks": [
+    {"kind":"assembly","role":"Courier","against":["Runner"],"floor":0,"from":1,"to":80},
+    {"kind":"assembly","role":"Runner","floor":0,"from":1,"to":80},
+    {"kind":"align","role":"Courier","part":"right_arm","partner":"left_arm","target":"Orb","axes":"xy","limit":0.08,"from":24,"to":26},
+    {"kind":"align","role":"Runner","part":"right_arm","target":"Orb","axes":"z","offset":[0.15],"limit":0.03,"from":53,"to":53},
+    {"kind":"spin","target":"Orb","axis":[1,0,0],"min":0,"max":18,"tolerance":0.01,"wobble":1,"from":26,"to":52},
+    {"kind":"pace","role":"Runner","part":"torso","travel":0.18,"min":0.01,"window":4,"from":41,"to":54},
+    {"kind":"pace","role":"Runner","part":"head","turn":2,"from":41,"to":54}
+  ]
+}
+```
+
+**Attachment and collisions.** `assembly` tests the native body, shared floor and listed partners. One direction per pair suffices. A hand resting against a shirt cannot substitute for a shoulder. The test checks the upper half of every limb, samples the volume near its socket, and estimates burial on the distal half. It tests all non-trunk block pairs on the actor and all 36 pairs between actors. It ignores visibility. Use the larger actor crops and the true mesh as well as the block test for headwear, thin accessories, corners and visual tangencies.
+
+The default limits for this rule are 0.055 studs of floor intrusion, 0.065 of joint separation, 0.075 of upper-half separation, 0.20 of internal overlap and 0.16 between actors. Overlap means depth on the least penetrating separating axis. The shoulder or hip needs at least 0.4% of the upper-half samples within 0.18 studs of the trunk. More than 30% of the distal half inside a trunk inset by 0.04 fails. These midpoint estimates use 512 points per half. Check exact surface geometry on the rig when a coarse estimate is ambiguous. Use a common physical stage for all actors. For a raised surface, specify its actual floor on the relevant interval.
+
+**Centering.** `align` compares the sphere centre with the distal face centre of one limb, or the midpoint of two indicated limbs. `axes` selects world coordinates. The expected difference is prop minus endpoint, in the listed order. The second example places the sphere 0.15 studs above the end face. It says nothing about depth. Test signed `gap` separately for each intended hand, plus the interval of ownership after a pass. An aligned object can still float.
+
+**Spin.** A positive rotation follows the right-hand rule around the given world axis. Limits use degrees per drawing, measured between successive samples, including through a camera cut. Signed increments survive angle wrap. The optional `wobble` limits the transverse rate. Use `min` above the tolerance if spin must continue. Split deliberate reverse motion or a replay into separate intervals. Keep rotations below a half-turn per sampled interval to avoid ambiguity.
+
+**Momentum.** `pace` tests peak centre travel in studs per drawing, peak turn in degrees per drawing, or both. The optional `min` and `window` pair requires a minimum accumulated centre path in every sliding window of that length. This allows a momentary zero velocity at an apex. Match the body, head and prop to the intended exposure. A held drawing, fast accent or purposeful independent head snap needs its own range. A minimum path alone can be satisfied by jitter. Inspect spacing and reversals at full and quarter speed.
+
+## Reproduce the checks
+
+`tests/reference_checks.py` contains original counterexamples for wrist-only attachment, a buried limb, crossed legs, a second actor, a lowered body, two hands touching off-centre, a stalled apex, an over-fast head and a reversed spin. The fixtures include intended holds and protected joints. The Blender suite changes a grip between drawings while leaving every integer pose unchanged, reopens it and expects the export to fail. Retain one untouched take. Compare each proposed fix on the same clock and camera before replacing it.

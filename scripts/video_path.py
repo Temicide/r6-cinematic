@@ -27,6 +27,14 @@ def report(plan, contacts, notes):
         notes.append(
             f"Guided both cuffs through a rising reach at F{start}–{stop}. The far sleeve position is inferred. Confirm the separation in the side view and the release at speed."
         )
+    for part, start, stop in plan.get("hip_turns", ()):
+        notes.append(
+            f"Rebalanced {part} across the print and release at F{start}–{stop}. Check the upper joint, heel and first step."
+        )
+    for part, start, stop in plan.get("shoulder_repairs", ()):
+        notes.append(
+            f"Reseated {part} over F{start}–{stop}. A short hidden arc uses surrounding observations. Compare the wrist and shoulder from the side."
+        )
     for part, start, stop in plan.get("turn_repairs", ()):
         notes.append(
             f"Reconnected the {part} arc over F{start}–{stop}. Verify the direction of the swing and the shoulder in the side view."

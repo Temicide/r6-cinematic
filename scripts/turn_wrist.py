@@ -17,13 +17,13 @@ def change(x):
     )
 
 
-def solve(source, j, origin, ray, side, hanging, fps):
+def solve(source, j, origin, ray, side, hanging, fps, *, reseat=False):
     # One rigid rotation and translation per sample. The two neighbours
     # at either end stay fixed to preserve position and velocity.
     mid, chest = source[0]
     speed = np.clip(fps / 50.0, 0.45, 1.45)
-    weight = 23.0 * speed**4
-    aim, clearance = 3.2, 0.365
+    weight = (240.0 if reseat else 23.0) * speed**4
+    aim, clearance = (11.0, 0.33) if reseat else (3.2, 0.365)
     n = len(mid)
     c0, r0 = source[j]
     measured = norm(ray) > 0.5
@@ -37,13 +37,14 @@ def solve(source, j, origin, ray, side, hanging, fps):
         end = c - r[:, :, :, 2]
         top = c + r[:, :, :, 2]
 
-        def gap(i, half):
+        def gap(i, half, offset=0.0):
             x, u = source[i]
             a = np.tile(x, (count, 1))
-            b = c.reshape(-1, 3)
-            out = separate(a, np.tile(u, (count, 1, 1)), half, b, r.reshape(-1, 3, 3), HALF)(a, b)[
-                0
-            ]
+            b = (c + offset * r[:, :, :, 2]).reshape(-1, 3) if offset else c.reshape(-1, 3)
+            extent = np.array([0.5, 0.5, 0.5]) if offset else HALF
+            out = separate(a, np.tile(u, (count, 1, 1)), half, b, r.reshape(-1, 3, 3), extent)(
+                a, b
+            )[0]
             return out.reshape(count, n, 1)
 
         seam = gap(0, CHEST)
@@ -63,7 +64,16 @@ def solve(source, j, origin, ray, side, hanging, fps):
             contact * (np.minimum(seam + clearance, 0.0) + np.maximum(seam + 0.04, 0.0)),
             contact * np.minimum(height[:, :, None] - 0.035, 0.0),
         ]
+        if reseat:
+            # A meeting at the cuff alone leaves the upper arm suspended.
+            # Allow shoulder overlap but protect the distal half.
+            upper = gap(0, CHEST, 0.5)
+            lower = gap(0, CHEST, -0.5)
+            penalties.append(0.72 * contact * np.maximum(upper + 0.10, 0.0))
+            penalties.append(0.53 * contact * np.minimum(lower + 0.24, 0.0))
         elbow = local - [side * 1.32, 0.12, 0.73]
+        if reseat:
+            penalties.append(0.28 * contact * np.maximum(norm(elbow)[:, :, None] - 0.80, 0.0))
         evidence = hanging[None, :, None]
         # A low elbow below its own shoulder supports a hanging sleeve.
         # Do not apply this prior near a raised hand or a horizontal hit.
@@ -99,7 +109,7 @@ def solve(source, j, origin, ray, side, hanging, fps):
     # and acceleration terms. Increase collision weights progressively
     # so a sleeve trapped on the wrong side can leave that local minimum.
     for k in range(40):
-        contact = 22.0 * min(1.0, (k + 1.0) / 16) ** 3
+        contact = (92.0 if reseat else 22.0) * min(1.0, (k + 1.0) / 16) ** 3
         y, t = residual(state + options)
         now = energy(y[:1], t[:1])[0]
         local = (y[1:] - y[0]) / eps

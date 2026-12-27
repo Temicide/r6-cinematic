@@ -78,6 +78,8 @@ def draft(body, observed, plan, classic, video, brace, gestures=True, swing=True
         "turn_repairs",
         "gathered",
         "sole_adjustments",
+        "shoulder_repairs",
+        "hip_turns",
     ):
         plan.pop(key, None)
     n = len(body)
@@ -267,6 +269,14 @@ def draft(body, observed, plan, classic, video, brace, gestures=True, swing=True
         from sole_corner import inside
 
         plan["sole_adjustments"] = inside(mid, chest, crown, head, blocks, observed, plan, support)
+    if video and gestures and not plan.get("coupled_hands"):
+        from seat_sleeve import repair as reseat
+
+        plan["shoulder_repairs"] = reseat(mid, chest, crown, head, blocks, observed, plan)
+    if video and gestures:
+        from hip_roll import repair as roll
+
+        plan["hip_turns"] = roll(mid, chest, crown, head, blocks, observed, plan, support)
     if extra:
         jumps = snaps(blocks, target, mid, fps)
         if len(jumps):

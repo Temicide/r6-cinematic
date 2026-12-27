@@ -337,9 +337,7 @@ def validate(sc, t, objects, props):
     def evaluated(tick, parts, spheres):
         sc.frame_set(int(tick), subframe=tick % 1.0)
         body = {(r, k): np.array(surface_pose(surfaces[r][LABEL[k]], LABEL[k])) for r, k in parts}
-        return body, {
-            key: (np.array(props[key].matrix_world)[:3, 3], radii[key]) for key in spheres
-        }
+        return body, {key: (np.array(props[key].matrix_world), radii[key]) for key in spheres}
 
     world = sample(t.data.get("checks", []), 1, t.n, evaluated)
     require(world)
