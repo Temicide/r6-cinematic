@@ -78,6 +78,10 @@ def fit_shot(group, plan, first, base):
     distance = length(np.subtract(base[:3], base[3:6]))
     depth = distance + basis[2] @ base[3:6]
     q = np.array([align(group[f], basis, plan["aspect"], base[6], depth) for f in ticks])
+    if all(d.get("angled") for d in group.values()) and not plan.get("tripod"):
+        from oblique_pose import compose
+
+        compose(group, ticks, basis, plan["aspect"], base[6], q)
     midpoint = np.median(q, axis=0)
     spread = np.percentile(q, 85, axis=0) - np.percentile(q, 15, axis=0)
     lock = plan.get("tripod") or len(t) < 2 or (not plan["clip"] and len(t) < 3)
@@ -107,6 +111,13 @@ def fit_shot(group, plan, first, base):
         return np.round(np.r_[eye, eye - basis[2] * distance, base[6:]], 6).tolist()
 
     if lock or max(spread[0], spread[1], 0.25 * np.ptp(q[:, 2])) < height * 0.025:
+        from frame_limits import place
+
+        if not lock:
+            place(group, plan, ticks, basis, ref, base[6])
+            from spine_scale import fit as match_scale
+
+            match_scale(group, plan, ticks, basis, ref, base[6])
         return {str(first): camera(ref)}
     # A moving average comes to rest at the edge of every shot, even
     # during a constant-speed pan. Penalise acceleration, keeping the
@@ -142,6 +153,12 @@ def fit_shot(group, plan, first, base):
     from frame_limits import guard
 
     guard(group, plan, ticks, basis, smooth, distance, base[6], damp)
+    from frame_limits import place
+
+    place(group, plan, ticks, basis, smooth, base[6])
+    from spine_scale import fit as match_scale
+
+    match_scale(group, plan, ticks, basis, smooth, base[6])
     if plan.get("hold_camera"):
         where = {f: i for i, f in enumerate(ticks)}
         for a, b in plan.get("holds", []):
@@ -208,6 +225,8 @@ def stabilize(samples, observed, cuts, pins, fps):
             times = [f for f in keys if name in samples[f]]
             if len(times) < 3:
                 continue
+            if name == "twist" and all(observed[f].get("paired") for f in times):
+                continue
             values = np.array([samples[f][name] for f in times], float)
             # Stabilise the torso more than the wrists so a passing drawing
             # retains its shape. Avoid washing a one-frame impulse into a cut.
@@ -251,6 +270,10 @@ def calibrate(observed, cuts, plan):
                 for f, d in group.items()
             }
         base = lens(fit, plan["input_aspect"], plan["aspect"])
+        if fit and all(d.get("angled") for d in fit.values()) and not plan.get("tripod"):
+            from oblique_pose import foreshorten
+
+            base = foreshorten(base, fit, plan["aspect"])
         cams = fit_shot(fit, plan, first, base)
         if fit is not group:
             if len(cams) == 1:

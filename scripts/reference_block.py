@@ -255,6 +255,20 @@ def observations(plan, paths, marks, opts):
         if new:
             cuts = sorted(set(cuts) | set(new))
             plan["estimated_cuts"] = new
+    if (
+        plan["clip"]
+        and not marks
+        and not manual
+        and opts.every == 1
+        and opts.support == "auto"
+        and not opts.travel
+        and not plan.get("tripod")
+        and all(d.get("method") in ("2d", "3d") for d in rows.values())
+    ):
+        from edge_pose import trim
+
+        plan["actor_clock"] = True
+        trim(rows, cuts)
     rows = coherent(rows, rejected, cuts, plan["fps"])
     if plan["clip"] and rows:
         from continuity import reconcile
@@ -281,6 +295,9 @@ def facts(rows):
             **({"rechecked": d["rechecked"]} if d.get("rechecked") else {}),
             **({"locator": d["locator"]} if "locator" in d else {}),
             **({"disputed_track": True} if d.get("disputed_track") else {}),
+            **({"reacquired": True} if d.get("reacquired") else {}),
+            **({"margin": d["margin"]} if d.get("margin") else {}),
+            **({"lower_cropped": True} if d.get("lower_cropped") else {}),
             **({"focus": d["focus"]} if "focus" in d else {}),
             inferred={k: v.round(7).tolist() for k, v in d.get("inferred", {}).items()},
             **({"discounted": d["discounted"]} if d.get("discounted") else {}),
@@ -467,6 +484,7 @@ def solve(opts):
                 "panels": panels,
                 "holds": plan.get("holds", []),
                 "pan_holds": plan.get("pan_holds", []),
+                **({"actor_holds": plan["actor_holds"]} if plan.get("actor_holds") else {}),
                 "aspect": ratios,
                 "canvas": plan.get("canvas", [1.0, 1.0]),
                 "recording": plan.get("recording"),
@@ -481,7 +499,15 @@ def solve(opts):
         )
         try:
             notes = coverage(observed, cuts, n, plan["fps"], pins, plan["clip"])
-            if any(d.get("disputed_track") for d in observed.values()):
+            if cropped := sorted(f for f, d in observed.items() if d.get("margin")):
+                notes.append(
+                    f"Lower body beyond the picture. Set aside unreliable ankle peaks at {cropped}. Inspect margin in observations/points.json and direct the unseen legs."
+                )
+            if regained := sorted(f for f, d in observed.items() if d.get("reacquired")):
+                notes.append(
+                    f"Two closer views recovered a possible foreground actor at {regained} after a jump to a neighbour. Inspect the return at speed."
+                )
+            if any(d.get("disputed_track") and not d.get("reacquired") for d in observed.values()):
                 notes.append(
                     "The first torso path was inconsistent. Re-read the dominant foreground track. Confirm the same actor through crossings and occlusions."
                 )
@@ -501,6 +527,10 @@ def solve(opts):
                 origin = "Declared" if "holds" in marks else "Detected"
                 notes.append(
                     f"{origin} {len(plan['holds'])} held drawings. Check the last still frame and the first frame after each release in observations/points.json."
+                )
+            if plan.get("actor_holds"):
+                notes.append(
+                    "A subject can hold a drawing while a separate layer moves. Check actor_holds in observations/points.json, especially hands and the next release."
                 )
             if plan.get("estimated_cuts"):
                 notes.append(

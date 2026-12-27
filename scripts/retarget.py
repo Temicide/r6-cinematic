@@ -144,8 +144,15 @@ def bend(data, part, chest, previous, classic):
     return {part: np.r_[block, 0.0], b: np.r_[guide, slide]}
 
 
-def shape(data, previous, classic, stand):
+def shape(data, previous, classic, stand, reach_twist=None):
     lean, tilt, twist, chest = trunk(data)
+    if data.get("inclined"):
+        from oblique_pose import attitude
+
+        lean, tilt, twist, chest = attitude(data["inclined"])
+    if reach_twist is not None:
+        chest = chest @ spin(2, reach_twist - twist)
+        twist = reach_twist
     if "lean" in previous:
         lean = close_angle(lean, previous["lean"])
     p = data["xyz"]
@@ -169,7 +176,7 @@ def shape(data, previous, classic, stand):
                 roll = close_angle(math.degrees(math.atan2(-ray[0], ray[2])), tilt)
             out["look"] = np.array(
                 [
-                    twist,
+                    twist if reach_twist is None else 0.48 * twist,
                     -lean + np.clip(close_angle(pitch, -lean) + lean, -32, 32),
                     tilt + np.clip(roll - tilt, -30, 30),
                 ]
@@ -233,6 +240,11 @@ def sparse(samples, observations, pins, cuts, classic):
                     f in pins
                     or f not in observations
                     or observations[f]["method"] == "marks"
+                    or (
+                        observations[f].get("paired")
+                        and (name == "twist" or name.endswith(("_arm", "_elbow", "_arm_shift")))
+                    )
+                    or name in observations[f].get("held_reach", ())
                     or frames[i + 1] - frames[i - 1] > 4
                 ):
                     continue
@@ -340,8 +352,32 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
             "No usable observations. Mark the visible torso and acting limb with --marks."
         )
     stand = support == "stand" or support == "auto" and floor(observed, cuts)
+    auto = (
+        support == "auto"
+        and not travel
+        and not pins
+        and plan
+        and plan.get("actor_clock")
+        and not plan.get("tripod")
+        and not plan.get("plants")
+        and not plan.get("flights")
+        and not plan.get("motion_reader")
+    )
+    close = (
+        auto
+        and len(plan.get("holds", ())) >= 2
+        and all(d.get("lower_cropped") and not d.get("corrected") for d in observed.values())
+    )
+    if close:
+        stand = True
     samples = {}
     notes = []
+    together = []
+    slanted = []
+    if close and stand:
+        notes.append(
+            "Both feet are outside the picture. A provisional neutral base holds the torso. Set support or flight explicitly if the body is moving."
+        )
     start_at = np.zeros(2)
     previous = {}
     for start, stop in zip(cuts, [*cuts[1:], count + 1]):
@@ -365,8 +401,34 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         if plan and plan.get("motion_reader"):
             guided = plan["motion_reader"].assist(group, aspect, plan.get("holds", []))
         previous.pop("plane", None)
+        twists = {}
+        if close:
+            from paired_reach import turn
+
+            twists = turn(group, plan.get("holds", ()))
+            if twists:
+                for tick in twists:
+                    observed[tick]["paired"] = True
+                together.append(sorted(twists))
+                notes.append(
+                    f"F{start}–{stop - 1} inferred chest rotation from a sustained two-hand reach in a cropped shot. Confirm facing from a second view."
+                )
+        inclined = {}
+        if auto and not stand and not plan.get("tripod"):
+            from oblique_pose import suggest, guide
+
+            inclined = suggest(group, plan.get("holds", ()))
+            if inclined:
+                slanted.append(sorted(group))
+                part = next(iter(inclined.values()))[1]
+                notes.append(
+                    f"F{start}–{stop - 1} estimated a forward bend and a tucked {part} from the visible knee. Confirm the depth, height and support from a second view."
+                )
         for f, data in guided.items():
-            row = shape(data, previous, classic, stand)
+            if f in inclined:
+                observed[f]["angled"] = True
+                data = guide(data, inclined[f])
+            row = shape(data, previous, classic, stand, twists.get(f))
             uv = data["uv"]["hip"]
             x = (uv[0] - center[0]) * aspect * 2 / height
             z = (center[1] - uv[1]) * 2 / height
@@ -374,6 +436,9 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
                 row["move"] = right * np.clip(x, -0.23, 0.23)
                 # Shift over the support, keeping both block tops in the torso.
                 row["hip"] = np.clip(1.88 + z, 1.25, 1.97)
+                if close:
+                    row["hip"] = np.clip(row["hip"], 1.77, 1.94)
+                    row["move"] *= 0.45
             else:
                 if travel:
                     delta = right * (uv[0] - hips[0, 0]) * aspect * 2 / height
@@ -408,6 +473,14 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         notes.append(
             "Free legs are an estimate. Mark support intervals, travel, takeoff and landing before delivery."
         )
+    if slanted and len(cuts) == 1 and auto:
+        from oblique_pose import head_tilt
+
+        corrected = head_tilt(samples, observed, plan)
+        if corrected:
+            notes.append(
+                f"The ear line collapsed while the nose stayed up at {corrected}. Carried nearby head tilt through these exposures. Verify the gaze against the face."
+            )
     from seating import constrain
     from refine import stabilize, calibrate, adjust_tips
 
@@ -431,6 +504,7 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         from clearance_fit import enter
 
         enter(samples, observed, cuts, plan["fps"])
+    turning = False
     corrections = constrain(samples, observed, legs, classic, cuts)
     if plan:
         from grounding import turns, flight_preview, adjoining_support, plant_preview
@@ -468,6 +542,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
             if not stand:
                 from ankle_fit import ankles
 
+                if auto and not slanted and len(cuts) == 1 and plan.get("fit_scale"):
+                    from stride_pair import prepare
+
+                    turning = prepare(observed, plan)
                 ankles(samples, observed, plan, classic, cuts)
                 from leg_spacing import separate
 
@@ -487,6 +565,56 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
                 from clearance_fit import fit
 
                 fit(samples, observed, plan, classic, cuts)
+    if turning:
+        from stride_pair import stride
+
+        if stride(samples, observed, plan, classic):
+            notes.append(
+                "Reconstructed alternating legs through the turn. The lower foot sets provisional height. Confirm actual plants and travel before delivery."
+            )
+    if slanted and not plan.get("plants") and not plan.get("flights"):
+        from limb_line import straight
+
+        for group in slanted:
+            aligned = straight(group, samples, observed, plan, classic)
+            if aligned:
+                notes.append(
+                    f"F{group[0]}–{group[-1]} matched straight limb directions on {', '.join(aligned)}. Check foreshortening in the source camera."
+                )
+        if len(slanted) == 1 and len(cuts) == 1 and auto:
+            from oblique_pose import suspend
+
+            if suspend(samples, observed, plan, classic):
+                if classic and plan.get("hold_camera") and len(plan.get("holds", ())) >= 3:
+                    plan["suspended_exposures"] = True
+                notes.append(
+                    "No planted foot is visible through the tucked pose. Staged above a provisional floor. Establish height and any takeoff or landing from the surrounding shots."
+                )
+    if plan and plan.get("fit_scale"):
+        notes.append(
+            "Adjusted subject size for a receding torso. Check the nearest hand and foot as well as the head against the reference."
+        )
+    if together:
+        from paired_reach import restore
+
+        for group in together:
+            decisions = restore(group, samples, observed, plan, legs, classic)
+            notes.extend(decisions)
+    if close and not together and len(cuts) == 1 and not plan.get("tripod") and plan.get("clip"):
+        from raised_hand import adapt
+
+        notes.extend(adapt(samples, observed, plan, legs, classic))
+    if (
+        auto
+        and classic
+        and not stand
+        and len(cuts) == 1
+        and not plan.get("plants")
+        and not plan.get("flights")
+    ):
+        from guide_bridge import restore as repair_guide
+
+        notes.extend(repair_guide(samples, observed, plan, legs))
     if corrections:
         notes.append(
             "Inspect attachment offsets on "

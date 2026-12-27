@@ -434,6 +434,20 @@ def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
             boundary, corrected, votes = local
             readings.update(corrected)
             wrists.update({f: votes.get(f, {}) for f in corrected})
+        # Check for a short hop to a visible neighbour before a coherent
+        # but wrong torso can be mistaken for a hard editorial cut.
+        rejoined = set()
+        if not recovery and not boundary:
+            from return_track import restore
+
+            for f, replacement in restore(net, paths, subset, box, readings, predict).items():
+                if replacement is None:
+                    readings.pop(f, None)
+                    wrists.pop(f, None)
+                    answers[f] = None, "actor jump in a continuous shot, no agreeing replacement"
+                else:
+                    boundary[f], readings[f], wrists[f] = replacement
+                    rejoined.add(f)
         frames = [f for f in subset if f in readings]
         side = facing([readings[f] for f in frames])
         if side == "auto" and locked_fps:
@@ -462,6 +476,8 @@ def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
                 data["views"] = 2
                 data["disputed_track"] = True
                 data["focus"] = [round(float(u), 6) for u in boundary[f]]
+                if f in rejoined:
+                    data["reacquired"] = True
             answers[f] = data, None
         if frames:
             from crossing_arm import verify
@@ -473,4 +489,7 @@ def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
                 wrists,
                 readings[frames[0]][1],
             )
+            from raised_hand import cues
+
+            cues(group, wrists, readings[frames[0]][1])
     return answers

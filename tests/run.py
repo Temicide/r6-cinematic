@@ -2384,6 +2384,7 @@ from capture_checks import CaptureTests  # noqa: F401
 from scene_checks import SceneTests  # noqa: F401
 from reel_checks import ReelTests  # noqa: F401
 from shot_checks import ShotTests  # noqa: F401
+from drawing_checks import DrawingTests  # noqa: F401
 from trace_checks import TraceTests  # noqa: F401
 from reference_checks import ReferenceTests, MovementTests, ContactTests, GatherTests, ActionTests  # noqa: F401
 

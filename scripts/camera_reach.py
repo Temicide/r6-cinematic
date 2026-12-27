@@ -182,12 +182,19 @@ def options(data, row, part, actor, aspect):
     return kept
 
 
-def coupled(a, b):
+def coupled(a, b, paired=False):
     if a and b:
         for r in a:
             for left in b:
                 d = gap(r.block, HALF, left.block)
-                yield r.cost + left.cost + 7.5 * max(0.0, -0.17 - d) ** 2, (r, left)
+                cost = r.cost + left.cost + 7.5 * max(0.0, -0.17 - d) ** 2
+                if paired:
+                    w = 2.5
+                    delta = r.wrist - left.wrist
+                    cost += w * (max(0.0, length(delta) - 1.1) ** 2 + 1.7 * max(0.0, d - 0.11) ** 2)
+                    cost += 40.0 * max(0.0, -0.11 - d) ** 2
+                    cost += 0.48 * max(0.0, 0.52 - r.matrix[:, 2] @ left.matrix[:, 2]) ** 2
+                yield cost, (r, left)
     else:
         for r in a:
             yield r.cost, (r, None)
@@ -231,6 +238,19 @@ def pair_cost(prev, curr, dt, arms=False, readings=None):
             ) ** 2
         else:
             total += 0.19 * (turn / 72) ** 2 + 1.8 * np.maximum(0.0, (turn - 81 * dt) / 49) ** 2
+            if readings and any(d.get("turning_stride") for d in readings):
+                # Crossing the lens ray can give comparable image errors on
+                # either side of the ankle. Penalize a sudden change of depth
+                # while the observed foot remains in place.
+                tip = ("right_ankle", "left_ankle")[side]
+                if all(tip in d["uv"] for d in readings):
+                    steps = []
+                    for d in readings:
+                        u = d["uv"]
+                        steps.append((u[tip] - u["hip"]) / max(0.08, length(u["neck"] - u["hip"])))
+                    pace = np.clip(length(steps[1] - steps[0]) / dt, 0.0, 1.0)
+                    limit = (21.0 + 43.0 * pace) * dt
+                    total += 5.6 * np.maximum(0.0, (turn - limit) / 37.0) ** 2
         for k, w in [("wrist", 0.20), ("offset", 0.13)]:
             x, y = values(k, side)
             total += w * np.sum((x[:, None] - y[None, :]) ** 2, axis=2)
@@ -299,7 +319,28 @@ def settle(group, samples, observed, fps, limbs=ARMS):
     """Shortest path over plausible pairs. Keep a measured hit if its fit warrants the speed."""
     if not group:
         return
-    best = path(group, observed, limbs, fps)
+    if any("exposed_until" in observed[f] for f, _, _ in group):
+        # A run of repeated drawings gives no extra time for a change of
+        # depth on the next exposure. Compare the shapes people will see.
+        ordered = []
+        physical = {}
+        ends = {}
+        inputs = []
+        extra = 0
+        for f, scores, pairs in group:
+            if ordered and f <= ends[ordered[-1][0]]:
+                continue
+            inputs.append((f, scores, pairs))
+            at = f - extra
+            stop = observed[f].get("exposed_until", f)
+            physical[at] = observed[f]
+            ordered.append((at, scores, pairs))
+            ends[at] = stop
+            extra += stop - f
+        best = path(ordered, physical, limbs, fps)
+        group = inputs
+    else:
+        best = path(group, observed, limbs, fps)
     memory = {}
     for (f, _, pairs), idx in zip(group, best):
         for part, arm in zip(limbs, pairs[idx]):
@@ -321,6 +362,10 @@ def reach(samples, observed, plan, classic=False, cuts=None):
         actor = Actor("Probe", {"keys": {"1": {"hip": 2.0}}}, 2, False, [])
     group = []
     fps = plan["fps"]
+    if plan.get("clip") and plan.get("hold_camera"):
+        for a, b in plan.get("holds", ()):
+            if a in observed:
+                observed[a]["exposed_until"] = b
     boundaries = iter(cuts or plan.get("cuts", []))
     boundary = next(boundaries, math.inf)
     for f, data in sorted(observed.items()):
@@ -336,7 +381,7 @@ def reach(samples, observed, plan, classic=False, cuts=None):
         a, b = [options(data, samples[f], p, actor, plan["aspect"]) for p in ARMS]
         if not a and not b:
             continue
-        states = sorted(coupled(a, b), key=lambda q: q[0])[:32]
+        states = sorted(coupled(a, b, data.get("paired")), key=lambda q: q[0])[:32]
         scores, pairs = zip(*states)
         group.append((f, np.array(scores), pairs))
     settle(group, samples, observed, fps)
@@ -360,12 +405,20 @@ def normalize(samples, observed, plan, classic=False, cuts=None):
         return classic_pose(row, {}) if classic else portable_pose(row, actor)
 
     prev = {}
+    skipped = {
+        f
+        for a, b in plan.get("holds", [])
+        if a in observed and "exposed_until" in observed[a]
+        for f in range(a + 1, b + 1)
+    }
     boundaries = iter(cuts or plan.get("cuts", []))
     boundary = next(boundaries, math.inf)
     for f, d in sorted(observed.items()):
         while f >= boundary:
             prev.clear()
             boundary = next(boundaries, math.inf)
+        if f in skipped:
+            continue
         if d.get("method") not in ("2d", "3d") or d.get("corrected"):
             prev.clear()
             continue

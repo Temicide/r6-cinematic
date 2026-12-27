@@ -103,6 +103,12 @@ def detect(plan, paths, rows, marks, cuts, pins, manual, every):
             plan["pan_holds"] = [a for a, b, pan in added if pan]
             runs = sorted(runs + [(a, b) for a, b, pan in added])
         runs = merge_runs(runs, paths, rows, fixed, set(plan.get("pan_holds", [])), thumbnail)
+        if plan.get("actor_clock"):
+            from actor_clock import extend
+
+            runs, kept = extend(paths, rows, fixed, runs, set(plan.get("pan_holds", [])), thumbnail)
+            if kept:
+                plan["actor_holds"] = kept
     return runs
 
 

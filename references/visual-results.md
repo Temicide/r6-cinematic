@@ -226,3 +226,25 @@ The angle below is the difference between the played block's projected long axis
 On the following crop the original arm crossed into the torso around frame 44. The new arm hung clear. The worst distal burial reading dropped from 23.63% to zero. At 649 samples per take, the other five blocks, the camera and the arm outside the selected interval were unchanged. An isolated Studio client played all 163 frames of the following crop. All 4,564 transform comparisons passed and the camera returned.
 
 There are tradeoffs. The fixed crop's largest independent angle increased by 0.76° even though the reader's largest angle decreased slightly. On the following crop the mean absolute error in angular speed between adjacent visible drawings rose from 0.49° to 0.60° per drawing. The return to rest competes with the last visible arm pose. Do a visual check at the boundary. This measures a single projected direction and cannot establish wrist depth, complete body motion or accuracy on new clips.
+
+## Four drawn actions with a moving background or a cropped figure
+
+These are development studies. They informed the solver and cannot measure generalization. Four private local references cover a rear head touch, a two-arm sweep across the body, a suspended diagonal and a change of direction near a second figure. Each study follows one neutral performer. There are no prop or partner tracks. The 147 source frames run at 25 fps. Both passes used the same crop, actor selection, human reader and automatic view with refinement off. No hand marks, exposure lists or key edits were supplied. Independent visual readings were used for scoring after each build.
+
+| Check on the portable rig | Earlier build 1cb91ef | Revised reader and fit |
+| --- | ---: | ---: |
+| Completed Blender exports | 0/4 | 4/4 |
+| Visible tips within 5% of picture height | 75/123 | 88/123 |
+| Mean wrist error as a percentage of picture height | 5.34 | 3.90 |
+| Mean ankle error on the one shot with annotated feet | 10.80 | 6.99 |
+| Mean neck error | 8.39 | 6.06 |
+| Repeated frame intervals with all six blocks still | 48/91 | 91/91 |
+| Releases that move on the next drawing | 34/34 | 34/34 |
+| Samples with deep overlap between tested parts | 246/576 | 0/576 |
+| Samples with a detached arm or leg | 3/576 | 0/576 |
+
+The earlier builds left playable intermediate takes, so the failures are included. The comparison probes the evaluated blocks every quarter frame. An overlap is more than 0.18 studs for a head and arm, two arms, an arm and leg or the legs. A gap is more than 0.035 studs from a limb to the torso. These checks do not measure whether the torso hides a sleeve. Neither run triggered the side reversal test on 22 separated arm pairs and 15 leg pairs. A hold checks the transforms on every intervening sample. Release timing alone cannot establish a convincing arc.
+
+The sweep improved from 12 to 20 of 29 visible tips. The turn improved from 50 to 56 of 74, though its late steps still look too high. The head touch stayed at 5 of 12. The diagonal lost one of eight tips and the near block competes with the head. Watch the silhouette in motion and establish depth and support from the other shots before directing the final performance. The check does not establish a successful catch, strike or landing.
+
+All four revised exports ran in an isolated Studio client. Across 6,174 block comparisons against the saved playback, the largest centre difference was under 0.00005 studs at source frames and 0.014 between them. This checks transfer to the player. It does not score the acting.

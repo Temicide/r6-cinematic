@@ -134,6 +134,8 @@ Use a full drawing under `frames` when the reader missed the whole pose. Keep `f
 
 ## Preserve the source rhythm
 
+Read the [actor through a pause](source-review.md#check-a-held-drawing-through-its-release) when the background keeps moving or the visible body changes at the image edge. Inspect the exposed poses, acting side and the first moving frame on both sides of a hold.
+
 The full-rate reader compares complete frames against the first picture in each run. It keeps repeated drawings on twos, threes or a mixed clock, even with small compression differences. A moving hand, a cut or a protected cue breaks a run. A drifting camera or active background can hide a true hold. Watch through the release and compare `holds` in `observations/points.json` to the original clock.
 
 Set `holds` to provide your own exposure sheet. Each inclusive range needs a measured first drawing, stays within one shot and must leave other panels, action pins and flights intact. This replaces detection and holds the actor while the camera can keep moving. For a moving hold with subtle shifts in the chest or hand, keep the measured movement. Measure the pause at full speed and step through its last two frames, the release and the next moving drawing.

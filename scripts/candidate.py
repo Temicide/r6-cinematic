@@ -116,6 +116,23 @@ def build(src, folder, plan, role, observed, rows, feet, cuts, pins, panels, mar
                 f"Adjusted interpolated block offsets on frames {changed}. Check those arcs."
             )
             rows.update(movie["actors"][role]["keys"])
+    if plan.get("actor_clock") and plan.get("holds") and not marks:
+        from arc_clearance import ease
+
+        curved = ease(movie["actors"][role], plan["frames"], plan["fps"], observed, cuts)
+        if curved:
+            notes.append(
+                f"Adjusted clearance between drawings on {curved}. Confirm the passing arcs in profile."
+            )
+            rows.update(movie["actors"][role]["keys"])
+        from sleeve_bridge import repair as sleeves
+
+        bridged = sleeves(movie["actors"][role], plan["frames"], plan["fps"], observed, cuts)
+        if bridged:
+            notes.append(
+                f"Reseated a sleeve inside wrist occlusions on {bridged}. Check the hidden action in profile."
+            )
+            rows.update(movie["actors"][role]["keys"])
     if plan.get("locked_delivery"):
         from video_path import adapt
         import numpy as np

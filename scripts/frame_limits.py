@@ -196,3 +196,80 @@ def guard(group, plan, ticks, basis, smooth, distance, fov, damp):
         depths = np.array([eye[2] - basis[2] @ group[f]["torso"] for f, eye in zip(ticks, smooth)])
         limit = np.array([0.038, 0.034]) * 2 * math.tan(math.radians(fov / 2)) * depths[:, None]
     smooth[:, :2] += np.clip(np.clip(z, low, high), -limit, limit)
+
+
+def place(group, plan, ticks, basis, eye, fov):
+    """Fit the torso within a held composition without changing lens angle or zoom.
+
+    A cropped actor can have no reliable ankle, and a face can lie very close
+    to the edge. The full-body safety margin may pull a chest into the middle
+    of the frame. Prefer one small shift across a quiet shot. On a pan,
+    preserve the path and apply only a low-frequency correction to that drift.
+    """
+    from refine import spacing
+
+    if (
+        not plan.get("clip")
+        or plan.get("tripod")
+        or len(ticks) < 4
+        or any(
+            d["method"] not in ("2d", "3d") or d.get("corrected") or "fov" in d or "camera" in d
+            for d in group.values()
+        )
+    ):
+        return
+    spans = [(a, b) for a, b in plan.get("holds", []) if a >= ticks[0] and b <= ticks[-1]]
+    crop = all(d.get("lower_cropped") for d in group.values())
+    if not crop and len(spans) < 2:
+        return
+    still = eye.ndim == 1
+    if not still and not crop and len(spans) < 3:
+        return
+    stuck = {f: a for a, b in spans for f in range(a + 1, b + 1)}
+    seat = np.array([group.get(stuck.get(f), group[f])["torso"] for f in ticks]) @ basis.T
+    uv = np.array([0.5 * (group[f]["uv"]["hip"] + group[f]["uv"]["neck"]) for f in ticks])
+    gain = 2 * math.tan(math.radians(fov / 2))
+    depth = (eye[..., 2] - seat[:, 2]) * gain
+    if depth.min() < 0.4:
+        return
+    residual = (seat[:, :2] - eye[..., :2]) / depth[:, None] - (uv - 0.5) * [plan["aspect"], -1.0]
+    err = np.linalg.norm(residual, axis=1)
+    if max(err) < 0.054 or np.percentile(err, 88) > 0.16:
+        return
+    if still:
+        # Find one feasible optical centre for the entire shot. Changing
+        # the lens on one frame would introduce a spurious camera accent.
+        delta = np.zeros(2)
+        for _ in range(16):
+            v = residual - delta / depth[:, None]
+            size = np.linalg.norm(v, axis=1)
+            i = np.argmax(size)
+            if size[i] < 0.052:
+                break
+            delta += depth[i] * v[i] * (1 - 0.051 / size[i])
+        correction = np.tile(delta, (len(ticks), 1))
+    else:
+        raw = residual * np.maximum(0.0, 1.0 - 0.036 / np.maximum(1.0e-6, err))[:, None]
+        weight = np.ones(len(ticks))
+        correction = spacing(
+            np.array(ticks), raw * depth[:, None], weight, 1.4 * (plan["fps"] / 24.0) ** 4
+        )
+        # Keep a locked drawing still when its camera has no pan.
+        if plan.get("hold_camera"):
+            for a, b in spans:
+                if a in plan.get("pan_holds", []):
+                    continue
+                run = (np.array(ticks) >= a) & (np.array(ticks) <= b)
+                correction[run] = np.mean(correction[run], axis=0)
+    size = np.linalg.norm(correction, axis=1) / depth
+    if still:
+        correction *= min(1.0, 0.067 / max(1.0e-6, max(size)))
+    else:
+        correction *= np.minimum(1.0, 0.067 / np.maximum(1.0e-6, size))[:, None]
+    new = np.linalg.norm(residual - correction / depth[:, None], axis=1)
+    if max(new) >= max(err) - 0.005 or np.mean(new) > np.mean(err) + 0.018:
+        return
+    if still:
+        eye[:2] += correction[0]
+    else:
+        eye[:, :2] += correction
