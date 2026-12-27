@@ -46,7 +46,9 @@ def facing(mid, observed, plan):
     spine = h - p
     length = norm(spine)
     scale = np.percentile(length, 85)
-    if scale < 0.08 or np.percentile(unit(spine)[:, 1], 90) > -0.67:
+    up = -unit(spine)[:, 1]
+    upright = (up > 0.67) & (length >= 0.57 * scale)
+    if scale < 0.08 or upright.mean() < 0.75 or np.percentile(up, 2) < -0.25:
         return
     across = unit(np.stack([-spine[:, 1], spine[:, 0]], 1))
     mag = smooth(np.clip(length, 0.81 * scale, 1.16 * scale), 0.14, fps)
@@ -102,11 +104,50 @@ def facing(mid, observed, plan):
     for link in reversed(cross):
         picks.append(link[picks[-1]])
     heading = smooth(np.unwrap(opts[picks[::-1]]), 0.073, fps)
-    # Leave short twists and a glance over one shoulder to the ordinary
-    # pose fit. This branch is for turns approaching or passing a half turn.
-    if np.ptp(heading) < np.radians(150):
-        return
+    # A brief bend can shorten the spine without obscuring an earlier
+    # turn. A shorter turn needs independent, sustained evidence on both
+    # sides of an upright profile. A glance or a single bad shoulder is
+    # insufficient. Leave an already resolved side view on its own arc.
+    span = np.ptp(heading)
+    if span < np.radians(150) or np.percentile(up, 10) < 0.67:
+        if span < np.radians(100) or plan.get("advancing"):
+            return
+        lhip, rhip = sample("left_hip"), sample("right_hip")
+        if lhip is None or rhip is None:
+            return
+        hips = dot(lhip - rhip, across) / mag
+        seen = np.zeros(n, bool)
+        seen[ticks] = [
+            all(k in r["uv"] for k in ("left_hip", "right_hip", "left_shoulder", "right_shoulder"))
+            for r in rows
+        ]
+        if not supported(cosine, hips, face, upright & seen, fps, back, span):
+            return
     return heading
+
+
+def supported(width, hips, face, reliable, fps, back, span):
+    """Verify a change of side through the shoulders, pelvis and head."""
+    from capture_support import intervals
+
+    minimum = max(3, round(0.24 * fps))
+    stances = []
+    for side in (-1, 1):
+        stable = reliable & (side * width > 0.44) & (side * hips > 0.10)
+        stances.extend((a, b, side) for a, b in intervals(stable) if b - a >= minimum)
+    stances.sort()
+    for (_, a, first), (b, _, second) in zip(stances, stances[1:]):
+        if first == second or b - a > 2.0 * fps:
+            continue
+        profile = reliable[a:b] & (abs(width[a:b]) < 0.65)
+        for side in (-1, 1):
+            clear = profile & (side * face[a:b] > 0.3)
+            if not any(hi - lo >= max(2, round(0.072 * fps)) for lo, hi in intervals(clear)):
+                continue
+            if span < np.radians(150) and side * back[0] > 0.9:
+                continue
+            return True
+    return False
 
 
 def follow(mid, chest, crown, head, blocks, observed, plan):

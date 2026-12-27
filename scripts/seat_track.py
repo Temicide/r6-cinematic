@@ -67,8 +67,18 @@ def shape(body, observed, plan, classic=False):
     return draft(body, observed, plan, classic, video, True)
 
 
-def draft(body, observed, plan, classic, video, brace, gestures=True):
-    for key in ("continuous_turn", "crossing_steps", "raised_steps"):
+def draft(body, observed, plan, classic, video, brace, gestures=True, swing=True):
+    for key in (
+        "continuous_turn",
+        "crossing_steps",
+        "raised_steps",
+        "knee_folds",
+        "coupled_hands",
+        "windup",
+        "turn_repairs",
+        "gathered",
+        "sole_adjustments",
+    ):
         plan.pop(key, None)
     n = len(body)
 
@@ -84,6 +94,7 @@ def draft(body, observed, plan, classic, video, brace, gestures=True):
     for a, e, j in spans:
         hold[a:e, j] = 1.0
     lifts = []
+    folds = []
     from chest_turn import bend
     from turn_pose import yaw
 
@@ -96,10 +107,28 @@ def draft(body, observed, plan, classic, video, brace, gestures=True):
                 lifts = []
         if not lifts:
             bend(mid, chest, crown, head, blocks, observed, plan)
-            yaw(mid, chest, crown, head, blocks, observed, plan)
+            try:
+                yaw(
+                    mid,
+                    chest,
+                    crown,
+                    head,
+                    blocks,
+                    observed,
+                    plan,
+                    swing=video and gestures and swing,
+                )
+            except ValueError:
+                if not plan.get("windup"):
+                    raise
+                return draft(body, observed, plan, classic, video, brace, gestures, False)
         from upright import compress
 
-        compress(mid, crown, blocks, observed, plan)
+        if video and gestures and not lifts:
+            from low_stance import kneeling
+
+            folds = kneeling(observed, plan, hold)
+        compress(mid, crown, blocks, observed, plan, folds)
         if plan.get("flights"):
             from stance_fold import load
 
@@ -143,6 +172,11 @@ def draft(body, observed, plan, classic, video, brace, gestures=True):
         from approach_depth import swing
 
         swing(mid, chest, crown, blocks, hold, observed, plan)
+    if folds:
+        from low_stance import trail
+
+        spans = sorted(spans + trail(mid, chest, blocks, hold, folds, fps, observed, plan))
+        plan["knee_folds"] = folds
     if passages:
         try:
             place(blocks, mid, chest, observed, plan, passages)
@@ -182,7 +216,12 @@ def draft(body, observed, plan, classic, video, brace, gestures=True):
         x[lo:hi, :2] += (pin - target[off, j, :2]) * (w * w * (3 - 2 * w))[:, None]
         x[a:e, :2] = pin + u[a:e, :2, 2]
     data = SimpleNamespace(
-        weight=hold, fps=fps, seated=np.zeros(n), support=support, target=target, adjustments=[]
+        weight=hold,
+        fps=fps,
+        seated=np.zeros(n),
+        support=support,
+        target=target,
+        adjustments=[],
     )
     settle(data, mid, chest, crown, head, blocks, True)
     from capture_pivot import align as pivot
@@ -202,16 +241,38 @@ def draft(body, observed, plan, classic, video, brace, gestures=True):
         from print_roll import repair
 
         repair(mid, chest, crown, head, blocks, observed, plan, support)
+    if folds:
+        from low_stance import bridge
+
+        bridge(mid, chest, crown, head, blocks, hold, folds, fps)
     if lifts:
         from raised_pose import steady
 
         steady(mid, chest, crown, head, blocks, hold, fps)
+    if video and gestures and not (folds or lifts or plan.get("continuous_turn")):
+        from swing_grip import guide as couple
+
+        plan["coupled_hands"] = couple(mid, chest, crown, head, blocks, observed, plan)
+    if plan.get("windup") and not plan.get("coupled_hands"):
+        plan.pop("settled_rolls", None)
+        return draft(body, observed, plan, classic, video, brace, gestures, False)
+    if gestures and video and plan.get("continuous_turn") == "independent":
+        from turn_wrist import fix
+
+        plan["turn_repairs"] = fix(mid, chest, crown, head, blocks, observed, plan)
+        from gather import repair as gather
+
+        plan["gathered"] = gather(mid, chest, crown, head, blocks, observed, plan)
+    if video and gestures and not (folds or lifts) and plan.get("continuous_turn"):
+        from sole_corner import inside
+
+        plan["sole_adjustments"] = inside(mid, chest, crown, head, blocks, observed, plan, support)
     if extra:
         jumps = snaps(blocks, target, mid, fps)
         if len(jumps):
             plan.pop("settled_rolls", None)
             plan["foot_retry"] = (jumps + 1).tolist()
-            return draft(body, observed, plan, classic, video, False, gestures)
+            return draft(body, observed, plan, classic, video, False, gestures, swing)
     for a, b in plan.get("holds", []):
         for ar in (mid, chest, crown, head, *(v for pair in blocks for v in pair)):
             ar[a:b] = ar[a - 1]

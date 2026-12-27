@@ -59,7 +59,7 @@ def estimate(ticks, fps, source, low, face, new, z, mid, minimum=0.0):
     return scale, revised, change
 
 
-def compress(mid, crown, blocks, observed, plan):
+def compress(mid, crown, blocks, observed, plan, folds=()):
     fps = plan["fps"]
     flights = plan.get("flights", [])
     if flights and "deep_offset" not in plan:
@@ -78,7 +78,12 @@ def compress(mid, crown, blocks, observed, plan):
     lower = np.maximum(-0.79, np.minimum(0.0, error + 0.135))
     upper = np.clip(error - 0.20, 0.0, 0.195)
     shift = lower + upper
-    shift = np.where(shift < 0, np.maximum(shift, np.minimum(0.0, 2.015 - mid[:, 2])), shift)
+    floor = 2.015
+    if folds:
+        from low_stance import strength
+
+        floor -= 0.365 * strength(len(mid), fps, folds)
+    shift = np.where(shift < 0, np.maximum(shift, np.minimum(0.0, floor - mid[:, 2])), shift)
     if flights:
         # A take-off already has an arc. Wait for a sustained crouch after
         # a landing, then follow the grounded compression and recovery.

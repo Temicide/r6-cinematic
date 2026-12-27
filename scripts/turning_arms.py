@@ -53,7 +53,7 @@ def route(cost, target, pivot, rate, chest):
     return np.array(path[::-1])
 
 
-def aim(mid, chest, crown, head, legs, eye, ray, side, fps):
+def aim(mid, chest, crown, head, legs, eye, ray, side, fps, gather=None):
     n = len(mid)
     x = chest[:, :, 0]
     up = chest[:, :, 2]
@@ -98,6 +98,10 @@ def aim(mid, chest, crown, head, legs, eye, ray, side, fps):
             )
         )
     cost = np.concatenate(parts)
+    if gather is not None:
+        from gather import reach_cost
+
+        cost += reach_cost(tips, mid, chest, ray, foot, side, gather)
     choice = route(cost, tips, pivot, fps, chest)
     endpoint = tips[np.arange(n), choice]
     drift = endpoint - foot
@@ -146,7 +150,8 @@ def score(mid, chest, crown, head, legs, pivot, tips, ray, side, foot):
     gap = norm(local - np.clip(local, [-0.5, -0.5, 0.08], [0.5, 0.5, 1.0]))
     near = norm(local - [0, 0, 1.0])
     loss = np.maximum(
-        np.maximum(gap - 0.33, 0), np.minimum(np.maximum(gap - 0.17, 0), np.maximum(near - 0.9, 0))
+        np.maximum(gap - 0.33, 0),
+        np.minimum(np.maximum(gap - 0.17, 0), np.maximum(near - 0.9, 0)),
     )
     cost = (
         0.41 * extent**2

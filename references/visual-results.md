@@ -129,3 +129,29 @@ The same two shots failed export on every path. A kneeling reach missed the tors
 M11 had fewer apparent foot exchanges, lower jitter and better support. Its 90th percentile slide over 58 support intervals was 0.693 studs compared with 1.149 on the revised draft. It missed more measured tips and had 213 heading errors above 90° compared with 179. M12 alone removed one overlap sample. Neither recovered a failed export. Keep both as options and compare the motion before selecting a take.
 
 Studio checked 11 distinct motion payloads from 28 successful exports. All 77,448 part comparisons passed. Byte-identical exports count once toward that playback check. The largest positional difference between ticks was 0.00786 studs. These are transfer checks of the chosen curves. They cannot judge acting quality.
+
+### What the side view changed
+
+After scoring the six performances above we used them for development. We kept the same 1,211 source frames, crops, reader, clock and scoring rules. The new solve exchanged the knee and ankle labels on 12 disputed drawings in the kneel. All other measured image coordinates stayed identical. No targets from the evaluation were supplied to the solver.
+
+| Measurement | Previous draft | Updated draft |
+| --- | ---: | ---: |
+| Successful exports | 4/6 | 6/6 |
+| Tips within 5% of frame height | 4219/4844 | 4293/4844 |
+| Mean wrist / foot error, % of frame height | 1.725 / 3.431 | 1.538 / 3.158 |
+| Wrist arc / residual acceleration | 0.703 / 0.816 | 0.539 / 0.582 |
+| Mean torso heading error | 35.04° | 11.54° |
+| Heading errors over 90° | 179 | 0 |
+| Clear arm / leg exchanges | 0 / 20 | 0 / 0 |
+| Overlap beyond 0.18 stud at quarter frames | 384/4826 | 0/4826 |
+| Planted tip travel, 90th percentile over 58 intervals | 1.149 studs | 0.555 studs |
+| Mean absolute difference in highest wrist frame | 14.0 frames | 12.75 frames |
+| Local processing time | 753.8 s | 657.5 s |
+
+**Catch.** Fixing the torso revealed a different error. The wrists overlapped in the camera while the sleeves reached in opposite directions in depth. On that intermediate solve the mean closest distance between the two end faces was 3.18 studs over frames 52–78. The local repair reduced it to 0.047 stud at quarter-frame sampling. It changes only the two arms on drawings 36–89. A separate adjustment rolls the supporting leg at 7–11 and keeps the loaded print within 0.00001 stud on those keys. The chest, head, opposite leg and lens stayed fixed across those two repairs. The left wrist now reaches its highest point at release on frame 233. The far hand is inferred. A close pair of sleeves does not prove contact with an object.
+
+**Swing.** The biggest separation between the two sleeve ends fell from 1.295 to 0.150 stud. This cost three tip matches, from 471 to 468 of 480. We kept the more coherent grip after reviewing the side angle. The longest estimated slide on this shot rose from 0.32 to 0.34 stud.
+
+**Dribble and kneel.** In the dribble the largest one-frame turn of the free arm across frames 66–117 fell from 34.65° to 8.85°. In the kneel the left foot tip moved 0.375 stud across frames 24–67, down from 1.729. A faster descent helped the body settle lower but doubled the largest one-frame torso movement during the entry from 0.111 to 0.221 stud.
+
+There is still a 1.69-stud slide on one interval. A near tie between two peaks in another performance leaves a 130-frame timing error by the highest-wrist measure. Inspect local beats independently. Studio passed 50,862 block comparisons across the six final exports with a maximum between-tick difference of 0.00325 stud or less. Five exports matched their previous Studio-tested bytes exactly. We retested the changed catch. These results cover familiar fixed-camera footage. Keep a separate set of unseen performances for selection checks.

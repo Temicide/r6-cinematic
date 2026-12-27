@@ -7,6 +7,30 @@ from seat_track import shape
 
 def report(plan, contacts, notes):
     plan["stage_contacts"] = contacts
+    for a, b, j in plan.get("knee_folds", ()):
+        notes.append(
+            f"Folded the trailing {PARTS[j]} at F{a + 1}–{b}. Inspect the knee and sole in profile. The load can change before the torso rises."
+        )
+    if plan.get("windup"):
+        notes.append(
+            "Turned the chest with a two-handed wind-up. Compare the gaze and loaded shoulder with the source at speed."
+        )
+    for start, stop in plan.get("coupled_hands", ()):
+        notes.append(
+            f"Kept both cuffs together during a swing at F{start}–{stop}. Check the handle in depth. This pass does not track a prop."
+        )
+    for part, start, stop in plan.get("sole_adjustments", ()):
+        notes.append(
+            f"Adjusted the {part} pivot at F{start}–{stop} during double support. Check the corners of both shoes through the weight transfer."
+        )
+    for start, stop in plan.get("gathered", ()):
+        notes.append(
+            f"Guided both cuffs through a rising reach at F{start}–{stop}. The far sleeve position is inferred. Confirm the separation in the side view and the release at speed."
+        )
+    for part, start, stop in plan.get("turn_repairs", ()):
+        notes.append(
+            f"Reconnected the {part} arc over F{start}–{stop}. Verify the direction of the swing and the shoulder in the side view."
+        )
     if plan.get("continuous_turn"):
         action = (
             "followed the close hand pair with the chest"

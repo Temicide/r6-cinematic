@@ -6,7 +6,7 @@ from capture_support import unit, norm, smooth
 from refine import axes
 
 
-def yaw(mid, chest, crown, head, blocks, observed, plan):
+def yaw(mid, chest, crown, head, blocks, observed, plan, *, swing=True):
     from full_turn import follow
 
     if follow(mid, chest, crown, head, blocks, observed, plan):
@@ -80,6 +80,18 @@ def yaw(mid, chest, crown, head, blocks, observed, plan):
     before = chest.copy()
     yaw_delta = new @ before.transpose(0, 2, 1)
     gaze = frame((yaw_delta @ head)[:, :, 0], unit(0.47 * head[:, :, 2] + 0.53 * new[:, :, 2]))
+    # A two-handed swing can turn the shoulders while the head
+    # remains on the incoming play. Preserve that independent gaze.
+    if swing and not side:
+        from swing_grip import windup
+
+        drive = windup(angle, width, neutral, observed, plan, back)
+        if drive is not angle:
+            plan["windup"] = True
+            new = frame(
+                back * np.sin(drive[:, None]) - right * np.cos(drive[:, None]), chest[:, :, 2]
+            )
+    result = []
     # Keep the acting end. Re-aim each sleeve towards the new shoulder and
     # allow a partial step in depth along the existing sightline.
     off = new[:, :, 0] - before[:, :, 0]
@@ -101,8 +113,9 @@ def yaw(mid, chest, crown, head, blocks, observed, plan):
         x = r[:, :, 0].copy()
         pole = x - diff * (dot(x, direction) / np.maximum(1.0 + dot(z, direction), 0.25))[:, None]
         turn = frame(pole, direction)
-        r[:] = turn
-        c[:] = tip + travel + direction
+        result.append((tip + travel + direction, turn))
+    for (c, r), (point, axis) in zip(blocks[2:], result):
+        c[:], r[:] = point, axis
     chest[:] = new
     head[:] = gaze
     crown[:] = mid + chest[:, :, 2] + 0.5 * head[:, :, 2]

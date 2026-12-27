@@ -1966,5 +1966,364 @@ class MovementTests(unittest.TestCase):
         self.assertFalse(sequence(obs, plan, hold))
 
 
+class ContactTests(unittest.TestCase):
+    def test_partial_turn_requires_both_hips_and_a_profile(self):
+        from full_turn import facing
+
+        data, plan, phase = MovementTests().rotating(132, 91)
+        mid = np.zeros((91, 3))
+        self.assertIsNone(facing(mid, data, plan))
+        for f, ang in enumerate(phase, 1):
+            off = 0.05 * np.cos(ang)
+            data[f]["uv"].update(
+                left_hip=np.array([0.5 + off, 0.56]), right_hip=np.array([0.5 - off, 0.56])
+            )
+        turn = facing(mid, data, plan)
+        self.assertIsNotNone(turn)
+        self.assertGreater(np.degrees(turn[-1] - turn[0]), 100.0)
+        self.assertIsNone(facing(mid, data, {**plan, "cuts": [1, 46]}))
+        for row in data.values():
+            row["uv"]["right_hip"][0] = 0.43
+        self.assertIsNone(facing(mid, data, plan))
+
+    def test_turn_can_precede_a_bend_but_not_an_inversion(self):
+        from full_turn import facing
+
+        data, plan, phase = MovementTests().rotating(225, 136)
+        for f, t in enumerate(phase, 1):
+            row = data[f]["uv"]
+            right = 0.04 * np.cos(t)
+            row.update(left_hip=[0.5 + right, 0.56], right_hip=[0.5 - right, 0.56])
+            if f > 114:
+                row["neck"] = np.array([0.68, 0.52])
+        mid = np.zeros((len(data), 3))
+        self.assertIsNotNone(facing(mid, data, plan))
+        for f in range(115, 137):
+            data[f]["uv"]["neck"] = np.array([0.5, 0.77])
+        self.assertIsNone(facing(mid, data, plan))
+
+    def feet(self, n=22):
+        data = {}
+        for f in range(1, n + 1):
+            flip = 6 <= f <= 14
+            dx = 0.105 * (-1 if flip else 1)
+            uv = dict(
+                hip=[0.5, 0.5],
+                neck=[0.5, 0.3],
+                right_ankle=[0.5 + dx, 0.8],
+                left_ankle=[0.5 - dx, 0.8],
+                right_knee=[0.5 + 0.73 * dx, 0.65],
+                left_knee=[0.5 - 0.73 * dx, 0.65],
+            )
+            data[f] = dict(
+                method="2d",
+                detector="rtmw",
+                rigid=set(),
+                uv={k: np.array(v) for k, v in uv.items()},
+            )
+            if flip:
+                data[f]["identity_review"] = ["leg"]
+        return data
+
+    def test_long_ankle_mix_up_needs_two_simultaneous_discontinuities(self):
+        from continuity import confirm_legs
+
+        rows = self.feet()
+        original = [
+            sorted((r["uv"]["left_ankle"][0], r["uv"]["right_ankle"][0])) for r in rows.values()
+        ]
+        confirm_legs(rows, [1], 1.0, 30, [])
+        self.assertEqual(
+            [f for f, r in rows.items() if "leg" in r.get("reassigned", ())], list(range(6, 15))
+        )
+        self.assertFalse(any(r.get("identity_review") for r in rows.values()))
+        for i, row in enumerate(rows.values()):
+            self.assertEqual(original[i], [row["uv"]["left_ankle"][0], row["uv"]["right_ankle"][0]])
+        for reason in ("cut", "hold", "gap", "manual", "missing", "crossing", "other", "knee"):
+            data = self.feet()
+            if reason == "gap":
+                data.pop(8)
+            if reason == "manual":
+                data[11]["corrected"] = {"right_ankle": [0.48, 0.77]}
+            if reason == "missing":
+                data[13]["uv"].pop("left_ankle")
+            if reason == "crossing":
+                data[9]["uv"]["left_ankle"] = np.array([0.4, 0.8])
+            if reason == "other":
+                data[5]["detector"] = "marks"
+            if reason == "knee":
+                for d in data.values():
+                    d["uv"].pop("right_knee")
+            confirm_legs(
+                data,
+                [1, 12] if reason == "cut" else [1],
+                1.0,
+                30,
+                [(7, 9)] if reason == "hold" else [],
+            )
+            self.assertFalse(any(r.get("reassigned") for r in data.values()), reason)
+
+    def test_kneel_needs_compression_low_shin_and_opposite_support(self):
+        from low_stance import kneeling, strength
+
+        n = 80
+        obs, plan, _ = MovementTests().rotating(0, n)
+        plan["fit_travel"] = True
+        hold = np.zeros((n, 4))
+        hold[15:65, 1] = 1.0
+        for f, d in obs.items():
+            low = 23 <= f <= 55
+            h = 0.68 if low else 0.52
+            d["uv"].update(
+                hip=[0.5, h],
+                neck=[0.5, h - 0.2],
+                right_ankle=[0.63, 0.84],
+                left_ankle=[0.41, 0.84],
+                right_knee=[0.46, 0.82 if low else 0.68],
+                left_knee=[0.41, 0.7],
+            )
+        folds = kneeling(obs, plan, hold)
+        self.assertEqual(folds, [(22, 55, 0)])
+        level = strength(n, plan["fps"], folds)
+        np.testing.assert_allclose(level[[0, 35, -1]], [0.0, 1.0, 0.0])
+        self.assertFalse(kneeling(obs, plan, 1.0 - hold))
+        self.assertFalse(kneeling(obs, {**plan, "flights": [{"from": 31, "to": 51}]}, hold))
+        self.assertFalse(kneeling(obs, {**plan, "holds": [(31, 32)]}, hold))
+        for d in obs.values():
+            d["uv"]["right_knee"] = [0.58, 0.68]
+        self.assertFalse(kneeling(obs, plan, hold))
+
+    def test_swing_keeps_head_independent_and_rejects_release_or_hold(self):
+        from swing_grip import swing, windup
+
+        data, plan, _ = MovementTests().rotating(0, 60)
+        plan["fit_travel"] = True
+        for row, a in zip(data.values(), np.linspace(-1, 1, 60)):
+            lateral = -0.18 * np.sin(2.2 * a)
+            row["uv"].update(left_wrist=[0.52 + lateral, 0.46], right_wrist=[0.48 + lateral, 0.46])
+        self.assertTrue(swing(data, plan, 60))
+        original = np.zeros(60)
+        width = np.full(60, 0.125)
+        new = windup(original, width, 0.20, data, plan, np.array([0.0, 1.0, 0.0]))
+        self.assertGreater(new[8], 0.23)
+        np.testing.assert_array_equal(original, np.zeros(60))
+        np.testing.assert_array_equal(new[-8:], original[-8:])
+        self.assertFalse(swing(data, {**plan, "pins": [35]}, 60))
+        self.assertFalse(swing(data, {**plan, "holds": [(11, 14)]}, 60))
+        data[28]["uv"]["left_wrist"] = [0.96, 0.23]
+        self.assertFalse(swing(data, plan, 60))
+
+    def test_relaxed_arm_repair_respects_source_accents_and_marked_poses(self):
+        from turn_wrist import stretches, change
+
+        n = 64
+        mid = np.tile([0.0, 0.0, 3.0], (n, 1))
+        pos = mid + [1.25, 0.0, 0.0]
+        angle = np.zeros((n, 3))
+        angle[:24, 0] = 0.59
+        angle[24:, 0] = -0.59
+        rotations = change(angle)
+        guide = np.tile([[0.0, 1.0], [0.0, 0.0], [0.0, 0.5], [0.0, 0.0], [0.0, 1.0]], (n, 1, 1))
+        locked = np.zeros(n, bool)
+        windows = list(stretches(mid, (pos, rotations), guide, 50, locked))
+        self.assertEqual(len(windows), 1)
+        self.assertLess(windows[0][0].start, 24)
+        self.assertGreater(windows[0][0].stop, 24)
+        locked[23] = True
+        self.assertFalse(list(stretches(mid, (pos, rotations), guide, 50, locked)))
+        locked[:] = False
+        guide[24:, 0, 0] = 0.65
+        self.assertFalse(list(stretches(mid, (pos, rotations), guide, 50, locked)))
+        np.testing.assert_allclose(np.linalg.det(rotations), np.ones(n), atol=1.0e-10)
+
+    def test_one_arm_solver_preserves_every_other_block(self):
+        from capture_support import unit
+        from turn_wrist import change, fix, measure, valid
+
+        n = 48
+
+        def block(v):
+            return (np.tile(v, (n, 1)).astype(float), np.tile(np.eye(3), (n, 1, 1)))
+
+        parts = [
+            block(v)
+            for v in [
+                [0, 0, 3],
+                [0, 0, 4.5],
+                [0.51, 0, 1],
+                [-0.51, 0, 1],
+                [1.36, 0, 2.8],
+                [-1.36, 0, 2.8],
+            ]
+        ]
+        aim = parts[5][0] - parts[5][1][:, :, 2]
+        c, r = parts[5]
+        phase = np.arange(n) - 19
+        d = np.sign(phase) * np.clip(1.0 - np.abs(phase) / 8.0, 0.0, 1.0)
+        d[19] = 1.0
+        r[:] = change(np.column_stack([0.61 * d, 0.0 * d, 0.0 * d]))
+        c[:, 1] = 0.47 * d
+        c[19:21, 0] -= 0.82
+        observations, plan, _ = MovementTests().rotating(0, n)
+        plan.update(fit_travel=True, continuous_turn="independent", fps=50)
+        for f, dat in observations.items():
+            x = 0.5 - aim[f - 1, 0] / (13 * 2 * np.tan(np.radians(18.0)))
+            y = 0.5 - (aim[f - 1, 2] - 2.8) / (13 * 2 * np.tan(np.radians(18.0)))
+            dat["uv"].update(left_shoulder=[x, y - 0.2], left_elbow=[x, y - 0.1], left_wrist=[x, y])
+        eye = observations[1]["projection"][:3]
+        ray = unit(aim - eye)
+
+        others = [(a.copy(), b.copy()) for a, b in parts]
+        before = measure(parts, 5, eye, ray, -1)
+        locked = {**plan, "pins": [19, 20, 21]}
+        self.assertEqual(fix(*parts[0], *parts[1], parts[2:], observations, locked), [])
+        for (c, u), (prev, r) in zip(parts, others):
+            np.testing.assert_array_equal(c, prev)
+            np.testing.assert_array_equal(u, r)
+        edits = fix(*parts[0], *parts[1], parts[2:], observations, plan)
+        self.assertEqual(len(edits), 1)
+        name, first, last = edits[0]
+        self.assertEqual(name, "left_arm")
+        self.assertLess(first, 19)
+        self.assertGreater(last, 21)
+        after = measure(parts, 5, eye, ray, -1)
+        self.assertTrue(valid(parts, 5))
+        self.assertLess(after[1], before[1] * 0.4)
+        self.assertLess(after[2], before[2] * 0.45)
+        self.assertLess(after[3], before[3] * 0.45)
+        for j, ((c, u), (prev, r)) in enumerate(zip(parts, others)):
+            fixed = (np.arange(n) + 1 < first) | (np.arange(n) + 1 > last) | (j != 5)
+            np.testing.assert_array_equal(c[fixed], prev[fixed])
+            np.testing.assert_array_equal(u[fixed], r[fixed])
+
+    def test_swing_corrects_depth_without_rewriting_the_approach(self):
+        from capture_rig import frame
+        from capture_support import unit
+        from swing_grip import guide, faces
+        from turn_wrist import change
+
+        distance, width, depth, roll = 1.6, 0.4, 0.51, 0.53
+        n = 88
+        t = np.linspace(-1, 1, n)
+        sweep = 0.95 * np.sin(2.3 * t)
+        z = t * 0.0
+        yaw = change(np.column_stack([z, z, sweep]))
+        mid = np.tile([0.0, 0.0, 3.0], (n, 1))
+        head = mid + [0.0, 0.0, 1.5]
+        blocks = [(mid + yaw @ [sign * 0.51, 0, -2], yaw.copy()) for sign in (1, -1)]
+        data, plan, _ = MovementTests().rotating(0, n)
+        plan.update(fit_travel=True, fps=50)
+        eye = data[1]["projection"][:3]
+        for sign, name in zip([1.0, -1.0], ["right_wrist", "left_wrist"]):
+            point = mid + yaw @ [sign * width, distance, 0.29]
+            up = unit(np.array([roll * sign, -0.81, 0.15]))
+            axis = frame(np.array([0.0, 0.0, 1.0]), up)
+            r = yaw @ axis
+            uv = (
+                np.column_stack([-point[:, 0], 2.8 - point[:, 2]])
+                / ((13 - point[:, 1:2]) * 2 * np.tan(np.radians(18.0)))
+                + 0.5
+            )
+            for f, loc in enumerate(uv, 1):
+                data[f]["uv"][name] = loc
+            for row in data.values():
+                row["uv"].update(hip=[0.5, 0.59], neck=[0.5, 0.34])
+            jump = depth * sign * np.clip(1.3 - 4.0 * abs(t), 0.0, 1.0)
+            c = point + r[:, :, 2] + unit(point - eye) * jump[:, None] + [0.0, 0.0, -0.105]
+            blocks.append((c, r))
+
+        base = [(c.copy(), r.copy()) for c, r in blocks]
+        self.assertGreater(faces(blocks[2:]).max(), 0.75)
+        self.assertEqual(guide(mid, yaw, head, yaw, blocks, data, {**plan, "pins": [38]}), [])
+        for (c, r), (x, v) in zip(blocks, base):
+            np.testing.assert_array_equal(c, x)
+            np.testing.assert_array_equal(r, v)
+        changed = guide(mid, yaw, head, yaw, blocks, data, plan)
+        self.assertEqual(len(changed), 1)
+        first, last = changed[0]
+        self.assertGreater(first, 5)
+        self.assertLess(last, n - 5)
+        self.assertLess(faces(blocks[2:]).max(), 0.2)
+        for j, ((c, r), (x, v)) in enumerate(zip(blocks, base)):
+            keep = (np.arange(n) + 1 < first) | (np.arange(n) + 1 > last) | (j < 2)
+            np.testing.assert_array_equal(c[keep], x[keep])
+            np.testing.assert_array_equal(r[keep], v[keep])
+            np.testing.assert_allclose(np.linalg.det(r), np.ones(n), atol=1.0e-7)
+
+
+class GatherTests(unittest.TestCase):
+    def two_hands(self):
+        result = {}
+        for f in range(1, 101):
+            a = np.clip((f - 32) / 22.0, 0.0, 1.0)
+            gap = 0.014 if 31 <= f <= 68 else 0.29
+            points = {"neck": [0.42, 0.42], "hip": [0.42, 0.63]}
+            for name, side in [("left", 1), ("right", -1)]:
+                points[name + "_wrist"] = [0.6 + side * gap * 0.5, 0.65 - a * 0.23]
+                points[name + "_elbow"] = [0.51 + side * 0.028, 0.565 - a * 0.042]
+            result[f] = dict(
+                method="2d", projection=[0, 0, 0], uv={k: np.array(v) for k, v in points.items()}
+            )
+        return result, dict(fps=40, fit_travel=True, aspect=1.0)
+
+    def test_gather_leaves_crossings_holds_and_marked_poses_alone(self):
+        from gather import lifts
+
+        rows, p = self.two_hands()
+        self.assertEqual(len(lifts(rows, p, 100)), 1)
+        for override in (
+            dict(cuts=[1, 55]),
+            dict(flights=[{"from": 30, "to": 43}]),
+            dict(holds=[(44, 52)]),
+            dict(pins=[36]),
+            dict(advancing=True),
+            dict(fit_travel=False),
+        ):
+            self.assertFalse(lifts(rows, {**p, **override}, 100))
+        self.assertTrue(lifts(rows, {**p, "holds": [(2, 6)]}, 100))
+        rows[61]["corrected"] = {"right_wrist": True}
+        self.assertFalse(lifts(rows, p, 100))
+        rows[61].pop("corrected")
+        for row in rows.values():
+            row["uv"]["left_wrist"][0] += 0.13
+        self.assertFalse(lifts(rows, p, 100))
+
+    def test_gather_needs_two_elbows_and_an_upward_path(self):
+        from gather import lifts
+
+        rows, p = self.two_hands()
+        self.assertFalse(lifts({101 - k: x for k, x in rows.items()}, p, 100))
+        for row in rows.values():
+            del row["uv"]["left_elbow"]
+        self.assertFalse(lifts(rows, p, 100))
+
+    def test_cuff_depth_separates_equal_silhouettes_only_on_the_reach(self):
+        from gather import reach_cost
+
+        chest = np.tile(np.eye(3), (2, 1, 1))
+        mid = np.zeros((2, 3))
+        ray = np.array([[1.0, 0.0, 0.0]] * 2)
+        tips = np.array([[[0.26, 1.6, 0.5], [2.0, 1.6, 0.5]]] * 2)
+        foot = np.array([[0.0, 1.6, 0.5]] * 2)
+        costs = reach_cost(tips, mid, chest, ray, foot, 1, np.array([1.0, 0.0]))
+        self.assertLess(costs[0, 0], costs[0, 1])
+        np.testing.assert_array_equal(costs[1], [0.0, 0.0])
+
+    def test_two_loaded_corners_need_between_frame_tests(self):
+        from sole_corner import dense, gap
+        from turn_wrist import change
+
+        # Two aligned squares and one in-place half quadrant of a turn.
+        c = np.tile([0.0, 0.0, 1.0], (2, 1))
+        static = np.tile(np.eye(3), (2, 1, 1))
+        tilt = change(np.array([[0.0, 0.0, 0.0], [0.0, 0.0, np.pi / 2]]))
+        a = dense(c, static)
+        b = dense(c + [1.01, 0.0, 0.0], tilt)
+        depth = gap(a, b)
+        self.assertGreater(min(depth[0], depth[-1]), 0.0)
+        self.assertLess(depth[2], -0.18)
+        np.testing.assert_allclose(b[0][:, 2], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,7 @@ from capture_support import smooth, norm
 from camera_reach import sightline
 
 
-def aim(mid, chest, crown, head, blocks, observed, plan):
+def aim(mid, chest, crown, head, blocks, observed, plan, *, pair_overlap=0.125):
     n = len(mid)
     fps = plan["fps"]
     base = [p.copy() for p, r in blocks[2:]]
@@ -26,7 +26,11 @@ def aim(mid, chest, crown, head, blocks, observed, plan):
             weight[f - 1] = min(1, 0.40 / max(norm(delta(tip[f - 1])), 1.0e-5))
         others = [
             (x, separate(x, r, size, c, u, HALF))
-            for x, r, size in ((crown, head, HEAD), (*blocks[0], HALF), (*blocks[1], HALF))
+            for x, r, size in (
+                (crown, head, HEAD),
+                (*blocks[0], HALF),
+                (*blocks[1], HALF),
+            )
         ]
         data.append((ray, origin, weight, separate(mid, chest, CHEST, c, u, HALF), others))
     pair = separate(*blocks[2], HALF, *blocks[3], HALF)
@@ -50,7 +54,7 @@ def aim(mid, chest, crown, head, blocks, observed, plan):
             c[:, 2] = np.maximum(c[:, 2], np.abs(u[:, 2]) @ HALF)
         a, b = blocks[2][0], blocks[3][0]
         g, d = pair(a, b)
-        shift = 0.5 * d * np.maximum(-0.125 - g, 0.0)[:, None]
+        shift = 0.5 * d * np.maximum(-pair_overlap - g, 0.0)[:, None]
         a -= shift
         b += shift
     restore = np.zeros(n, bool)

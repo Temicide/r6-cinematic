@@ -415,6 +415,12 @@ def solve(opts):
             and not manual
             and n <= 2000
         )
+        if plan["fit_travel"] and plan["clip"] and ratios:
+            from continuity import confirm_legs
+
+            confirm_legs(
+                observed, cuts, float(np.median(list(ratios.values()))), plan["fps"], plan["holds"]
+            )
         if plan["plants"] or plan["flights"] or opts.travel:
             support = "free"
         plan["infer_flight"] = "flights" not in marks and "plants" not in marks and not manual

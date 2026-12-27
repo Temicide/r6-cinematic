@@ -167,3 +167,75 @@ def reconcile(rows, cuts, aspect, fps):
                 changes = choose(rows, group, part, aspect, fps)
                 for f in brief_swaps(rows, group, changes, part, fps):
                     relabel(rows[f], part)
+
+
+def confirm_legs(rows, cuts, aspect, fps, holds):
+    """Revisit only a disputed stretch of widely separated ankles.
+
+    Require two simultaneous, implausible jumps into *and* out of the
+    assignment. Both original screen positions must continue through both
+    boundaries under the opposite assignment. A real pass, a held drawing,
+    a gap or a cut still goes to review.
+    """
+    from capture_support import intervals, norm
+
+    if not rows or fps < 20:
+        return
+    order = sorted(rows)
+    disputed = ["leg" in rows[f].get("identity_review", ()) for f in order]
+    for a, b in intervals(disputed):
+        if a < 2 or b + 2 > len(order) or b - a > round(0.50 * fps):
+            continue
+        ticks = order[a - 2 : b + 2]
+        if ticks[-1] - ticks[0] + 1 != len(ticks) or any(ticks[0] < c <= ticks[-1] for c in cuts):
+            continue
+        if any(lo <= ticks[-1] and hi >= ticks[0] for lo, hi in holds):
+            continue
+        data = [rows[f] for f in ticks]
+        if any(
+            x.get("corrected")
+            or x.get("method") != "2d"
+            or x.get("detector") != "rtmw"
+            or x.get("rigid")
+            or "leg" in x.get("reassigned", ())
+            for x in data
+        ):
+            continue
+        names = ("right_ankle", "left_ankle", "hip", "neck", "right_knee", "left_knee")
+        points = np.array([[x["uv"].get(k, [np.nan, np.nan]) for k in names] for x in data]) * [
+            aspect,
+            1,
+        ]
+        if not np.isfinite(points[:, :4]).all():
+            continue
+        height = np.median(norm(points[:, 2] - points[:, 3]))
+        if height < 0.07:
+            continue
+        points /= height
+        feet = points[:, :2]
+        if np.min(norm(feet[:, 0] - feet[:, 1])) < 0.56:
+            continue
+        if np.max(norm(np.diff(points[:, 2:4], axis=0))) > 0.27:
+            continue
+        # Compare both boundaries and every intervening ankle velocity.
+        prior = points[[1, -3]]
+        after = points[[2, -2]]
+        if np.min(norm(after[:, :2] - prior[:, :2])) < 0.67:
+            continue
+        track = feet.copy()
+        track[2:-2] = track[2:-2, ::-1].copy()
+        jump = norm(np.diff(track, axis=0))
+        if jump.max() > 0.32 or jump[[1, -2]].max() > 0.20:
+            continue
+        # At least one boundary should independently reconnect both
+        # corresponding knees too. Concealed knees cannot vote.
+        delta = norm(after[:, 4:] - prior[:, 4:])
+        other = norm(after[:, 4:] - prior[:, 5:3:-1])
+        if not ((other.max(1) < 0.24) & (delta.min(1) > 0.32)).any():
+            continue
+        for f in order[a:b]:
+            row = rows[f]
+            relabel(row, "leg")
+            row["identity_review"].remove("leg")
+            if not row["identity_review"]:
+                del row["identity_review"]
