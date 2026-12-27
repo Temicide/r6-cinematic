@@ -20,6 +20,8 @@ python3 "$R" poses "$A" --who Lookout --first 31 --last 39 --part right_arm --qu
 
 The review rebuilds the editable keys in a disposable Blender process, reopens the file, and reads the evaluated rig on a grid of four samples per frame interval, including both endpoints. One-based frame `f` is at `(f - 1) / fps` seconds. A terminal exposure holds through the last picture. The review is silent. Verify sound and the destination event clock separately. Workbench plates are for reading poses, depth and timing. Check the final image and runtime rig independently.
 
+In profile, read the short marks at the depth of each actor's low blocks. The numbers are signed distances to a horizontal plane through that actor's origin. An actor on a step or over an edge needs the real surface checked in Blender. A camera move can hide a lift. Inspect `watch/support.json` for each actor's highest gap, deepest crossing and possible pivot changes. Use [support review](visual.md#read-the-supporting-blocks) to distinguish a sliding foot from a controlled roll. Check the drawing before and after the interval in the same shot.
+
 ## Make the smallest useful change
 
 Keep a good draft when it already reads. For a specific failure, write an edit file outside the review folders. Copy `source` and `watch` from the draft report. Write observations about this performance. The following illustrates how to shape one passing pose in an earlier draft. It is a testable proposal, never a standard wrist pose.

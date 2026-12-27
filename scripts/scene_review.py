@@ -228,6 +228,9 @@ def packet(where, p, token, compare):
         or timing["fps"] != p.take.fps
     ):
         raise ValueError("Review the same source exposures and windows")
+    from watch_focus import check_support
+
+    check_support(path / "watch", timing, p.take.spec, compare)
     return path, report
 
 
@@ -269,7 +272,10 @@ def decide(p, opts, tmp, out):
         "source watch comparison choice at_speed sequence alternate verdict",
         "decision",
     )
-    if decision.get("source") != p.source or decision.get("choice") not in ("draft", "revision"):
+    if decision.get("source") != p.source or decision.get("choice") not in (
+        "draft",
+        "revision",
+    ):
         raise ValueError("Choose draft or revision from the same source")
     for name in ("at_speed", "sequence", "alternate", "verdict"):
         text(decision.get(name), name)

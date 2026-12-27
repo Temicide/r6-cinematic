@@ -235,6 +235,10 @@ def direct(opts, classic=False):
             ranges = opts.beats
             if visual:
                 ranges = list(ranges or []) + [f"{note['from']}-{note['to']}"]
+            if not ranges and not opts.at:
+                from watch_focus import include_support_edges
+
+                frames = include_support_edges(before, frames)
             intervals = spans(before.count, before.refs.cuts, ranges, frames, before.refs.fps)
             journal["watch"] = watch(p, out, before, best, intervals, src, track)
         if visual:

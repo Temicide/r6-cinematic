@@ -48,7 +48,11 @@ def coverage(folder, timing, report):
         or missing != sorted(set(missing))
     ):
         raise ValueError("Missing exposure list is invalid")
+    from watch_focus import check_support
+
     files = {"timing.json"}
+    if check_support(folder, timing, [report.get("role")], bool(report.get("candidate"))):
+        files.add("support.json")
 
     def plates(items, prefix):
         result = []
@@ -161,7 +165,9 @@ def decide(opts, p, dest, src, info):
     ):
         raise ValueError("Decide on an existing comparison without new rendering or plan options")
     decision = fields(
-        read(opts.decision), "source watch comparison choice at_speed sequence verdict", "decision"
+        read(opts.decision),
+        "source watch comparison choice at_speed sequence verdict",
+        "decision",
     )
     for k in ("at_speed", "sequence", "verdict"):
         text(decision.get(k), k)

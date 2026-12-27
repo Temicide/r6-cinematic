@@ -150,6 +150,64 @@ def read_frame(file, w, h, reference=False):
     return canvas
 
 
+def stage_guide(tile, blocks, floor, view, width, aspect):
+    """Mark the plane independently at each low block's actual depth."""
+    from watch_focus import heights
+    from played_arc import SIGNS
+
+    gaps = heights(blocks[None], floor)[0]
+    lowest = int(np.argmin(gaps))
+    title = ("torso", "head", "R arm", "L arm", "R leg", "L leg")[lowest]
+    h, w = tile.shape[:2]
+    m = np.asarray(view, dtype=float)
+    px = w / (width * min(1.0, aspect))
+
+    # Match the profile camera and the centred letterbox. Never assume the
+    # same screen row is the ground at every distance from a tilted camera.
+    def place(p):
+        xy = (p - m[:3, 3]) @ m[:3, :2]
+        return np.rint(np.array([w, h]) * 0.5 + xy * [px, -px]).astype(int)
+
+    for j in np.argsort(gaps)[::-1]:
+        if j != lowest and (j < 2 or gaps[j] > max(0.09, gaps[lowest] + 0.04)):
+            continue
+        part = blocks[j]
+        corners = part[:3, 3] + (SIGNS * HALVES[j]) @ part[:3, :3].T
+        low = np.mean(corners[corners[:, 2] <= corners[:, 2].min() + 0.0001], axis=0)
+        surface = low.copy()
+        surface[2] = floor
+        x, y = place(surface)
+        top = place(low)
+        colour = TEAL if abs(gaps[j]) <= 0.04 else ORANGE
+        radius = max(4, min(18, round(0.23 * px)))
+        if 0 <= x < w and 0 <= y < h:
+            cv2.line(tile, (x - radius, y), (x + radius, y), DARK, 4, cv2.LINE_AA)
+            cv2.line(tile, (x - radius, y), (x + radius, y), colour, 2, cv2.LINE_AA)
+        if j != lowest or np.any(abs(top) > 1.0e6) or max(abs(x), abs(y)) > 1.0e6:
+            continue
+        # A very high jump can put the projected floor outside the view.
+        if abs(gaps[j]) > 0.04:
+            ok, first, last = cv2.clipLine((0, 0, w, h), tuple(top), (int(x), int(y)))
+            if ok:
+                count = int(np.hypot(*(np.subtract(last, first))))
+                for k in range(0, count, 6):
+                    pts = [
+                        tuple(
+                            np.rint(first + np.subtract(last, first) * u / max(1, count)).astype(
+                                int
+                            )
+                        )
+                        for u in (k, min(count, k + 3))
+                    ]
+                    cv2.line(tile, *pts, colour, 1, cv2.LINE_AA)
+    if lowest in (4, 5) and np.max(np.abs(gaps[4:6])) < 0.005:
+        title = "Both legs"
+    elif lowest in (2, 3) and np.max(np.abs(gaps[2:4])) < 0.005:
+        title = "Both arms"
+    gap = float(gaps[lowest])
+    return f"{title}  {gap if abs(gap) >= 0.005 else 0.0:+.2f} st"
+
+
 def encode(path, rate, rows):
     binary = shutil.which(os.environ.get("FFMPEG") or "ffmpeg")
     if not binary:
@@ -254,7 +312,11 @@ def skeleton_view(track, f, w, h, side=None):
         draw(tile, xyz[:, :2], np.array([1, -1]) * max(w, h) / width, [w / 2, h / 2], xyz[:, 2])
     else:
         draw(
-            tile, raw["guide_projected"][f], [h, -h], [w / 2, h / 2], raw["guide_relative"][f, :, 2]
+            tile,
+            raw["guide_projected"][f],
+            [h, -h],
+            [w / 2, h / 2],
+            raw["guide_relative"][f, :, 2],
         )
     return label(tile, f"{title}    {'side    ' if side else ''}F{f + 1}")
 
@@ -268,6 +330,18 @@ def watch(project, out, original, candidate, windows, source, track):
     roots = [render(project, original, focus, axis, extent)]
     if candidate is not original:
         roots.append(render(project, candidate, focus, axis, extent))
+    from watch_focus import heights, support_notes, support_record
+
+    entries = [original] if candidate is original else [original, candidate]
+    measurements = [heights(take.world, take.plane) for take in entries]
+    support_notes(
+        folder,
+        {
+            title: {project.role: support_record(take.world, take.plane, take.refs.cuts)}
+            for take, title in zip(entries, ["Draft", "Revision"])
+        },
+        original.refs.fps,
+    )
     mode = track.details["guide"]
     # BVH already has a matched rendering of the recorded joints as its source.
     extra = mode not in ("off", "bvh")
@@ -292,6 +366,7 @@ def watch(project, out, original, candidate, windows, source, track):
         frames=n,
         windows=[],
         missing=missing,
+        support="support.json",
         side_camera=axis,
         side_width=extent,
         colour=dict(right="warm red arm and orange leg", left="teal arm and green leg"),
@@ -319,36 +394,18 @@ def watch(project, out, original, candidate, windows, source, track):
         stage = np.hstack(columns)
         if not slow:
             return stage
-        guide = np.full_like(source, DARK)
-        for k, msg in enumerate(
-            [
-                "Quarter speed",
-                "Fixed side camera",
-                "Red arm    actor right",
-                "Teal arm    actor left",
-                "Source held between frames",
-            ]
-        ):
-            size = min(0.53, (w - 18) / max(1, cv2.getTextSize(msg, 0, 1, 1)[0][0]))
-            cv2.putText(
-                guide,
-                msg,
-                (10, round((h + 32) * (k + 1) / 6)),
-                0,
-                size,
-                [PALE, PALE, ORANGE, TEAL, PALE][k],
-                1,
-                cv2.LINE_AA,
-            )
+        guide = support_panel(w, h, measurements, tick)
         row = [guide] if mode != "bvh" else []
         if mode != "off":
             row.append(skeleton_view(track, f, w, h, (axis, extent)))
         for j, root in enumerate(roots):
             side = read_frame(root / f"side-{tick:06d}.png", w, h)
+            rig = entries[j]
+            gauge = stage_guide(side, rig.world[tick], rig.plane, axis, extent, aspect)
             row.append(
                 label(
                     side,
-                    ("Draft" if j == 0 else "Revision") + "    side    " + code,
+                    ("Draft" if j == 0 else "Revision") + "    side    " + code + "    " + gauge,
                     PALE if j == 0 else TEAL,
                 )
             )
@@ -400,3 +457,49 @@ def watch(project, out, original, candidate, windows, source, track):
         )
     write(folder / "timing.json", info)
     return signature(folder)
+
+
+def support_panel(w, h, measurements, tick):
+    """Show what the moving camera hides on a shared clock and scale."""
+    img = np.full((h + 32, w, 3), DARK, np.uint8)
+    faint = (165, 161, 151)
+
+    def text(s, x, y, width, colour=PALE, size=0.49):
+        size = min(size, (width - 2) / max(1, cv2.getTextSize(s, 0, 1, 1)[0][0]))
+        if size > 0:
+            cv2.putText(img, s, (int(x), int(y)), 0, size, colour, 1, cv2.LINE_AA)
+
+    small = h < 195 or w < 235
+    text("Quarter speed    /    above plane in studs", 10, 22, w - 20)
+    cv2.line(img, (10, 31), (w - 10, 31), (69, 65, 58), 1)
+    if small:
+        for i, data in enumerate(measurements):
+            gap = float(data[tick].min())
+            text(("Draft" if i == 0 else "Revision") + f"   {gap:+.2f}", 10, 52 + i * 18, w - 20)
+        return img
+    col = (w - 22) // 3
+    text("Actor side", 12, 55, col, faint)
+    for j, name in enumerate(["Draft", "Revision"][: len(measurements)]):
+        text(name, 12 + (j + 1) * col, 55, col, PALE if j == 0 else TEAL)
+    step = min(30, (h - 105) / 6)
+    for i, (k, part, ink) in enumerate(
+        [
+            (2, "R arm", ORANGE),
+            (3, "L arm", TEAL),
+            (4, "R leg", ORANGE),
+            (5, "L leg", TEAL),
+            (0, "Torso", PALE),
+            (1, "Head", PALE),
+        ]
+    ):
+        y = 55 + (i + 1) * step
+        sz = min(0.51, step / 34)
+        text(part, 12, y, col, ink, sz)
+        for j, d in enumerate(measurements):
+            value = float(d[tick, k])
+            if abs(value) < 0.005:
+                value = 0.0
+            ink = TEAL if abs(value) <= 0.04 else ORANGE if value < 0 else PALE
+            text(f"{value:+.2f}", 12 + (j + 1) * col, y, col, ink, sz)
+    text("Source held between frames", 12, h + 11, w - 22, faint, 0.42)
+    return img

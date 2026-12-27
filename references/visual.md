@@ -1,6 +1,6 @@
 # Direct motion from the pictures
 
-Treat mocap as a first draft. The animator or the agent running the skill is responsible for the performance. Use the measurements for timing, trajectory, momentum, body orientation and possible poses. Decide what the action means by watching it. An estimate can put a hand in the right place in a still and have it travel through the wrong side of the body.
+Treat mocap as a first draft. You direct and verify the performance in this session. Use the measurements for timing, trajectory, momentum, body orientation and possible poses. Decide what the action means by watching it. An estimate can put a hand in the right place in a still and have it travel through the wrong side of the body.
 
 This workflow runs locally on a measured single actor. It needs Blender, FFmpeg and the ordinary [blocking setup](blocking.md). Use a private working folder. Keep the source, notes, picture strips, movies and all measurements there. In the examples `R` is the path to `scripts/r6.py` and `D` is an agreed, blocked take. Use a fresh output directory on each pass.
 
@@ -21,6 +21,14 @@ Start with `watch/replay.mp4`. Then read the numbered overview and consecutive `
 The first pass suggests short intervals in `index.json` under `attention`. It can miss a poor movement. Always include the actual story beats. Use inclusive one-based ranges, separate ranges at cuts and leave a good drawing at each end. Look for moving hands during a painted hold, a foot that glides under a still pelvis, a second unmotivated preparation, the wrong arm after a crossing, or a contact that arrives early. Verify observations with the full frames and the Blender controls. In a connected session use Blender MCP. Keep work in a separate scene or a disposable process.
 
 If playback is ambiguous, repeat the read with `--guide m11` or `--guide rtmw3d` and use the same guide for the proposal. A measured BVH study shows its recorded skeleton. Read [pose and guide conventions](direction.md). An R15 preview can help explain a hard turn. Preserve the original measurements and the R6 silhouette.
+
+## Read the supporting blocks
+
+A camera following the torso can hide a floating actor. In the slow profile a short line marks the horizontal plane at each low block's depth. The dotted line joins the lowest block to that plane. Read the signed distances in studs alongside the reference. A negative number means a block crosses the plane. Check the side, source and actual surface before deciding what needs a key. Platforms, stairs, hangs and jumps may all be intentional.
+
+Use `watch/support.json` to find subframe excursions, their peaks and near-plane intervals. The plane passes through the actor's stage origin. `end_drift` tracks the centre of the distal face. `best_corner_drift` measures the least drift among corners that stayed near the plane through that interval. A rolling shoe can move its centre while an edge stays put. No common corner may indicate a change of pivot. These measurements cannot establish weight bearing on their own.
+
+For automatic review, short selected gaps include their edges in the same shot. Check the last load, first free drawing, first return and settle. For a long passage, unmarked contact or missed action, name the whole interval with `--beats`. Respect any flight the story requires. Pin a planted end only when the source supports it. Play both versions and check the effect on the torso and camera.
 
 ## Choose what to preserve
 

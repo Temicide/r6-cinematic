@@ -190,6 +190,7 @@ def page(path, names, actors, props, classic):
         + "</p><p>The source holds on its recorded drawings. The lens shows the original rig. In the alternate views red marks each right arm and teal marks the left. "
         + note
         + " Check the original rig in Blender for surface detail and lighting.</p>"
+        + '<p>The short lines in profile show the stage plane at each low block. Check the actual support, any steps and intended airtime against the reference. <a href="support.json" style="color:#77ded0">Inspect the measured intervals</a>.</p>'
         + "".join(cards)
         + "</html>",
         encoding="utf8",
@@ -197,10 +198,28 @@ def page(path, names, actors, props, classic):
 
 
 def make(out, group, refs, clips, views, token):
+    from watch_focus import support_record, support_notes
+    from watch_views import stage_guide
+
     output = out / "watch"
     output.mkdir()
     main = group[0]
     t = main.take
+
+    def plane(p, who):
+        return float(p.take.actors[who].at[2])
+
+    support_notes(
+        output,
+        {
+            p.title: {
+                r: support_record(p.data["actor." + r], plane(p, r), p.take.cuts)
+                for r in p.take.spec
+            }
+            for p in group
+        },
+        t.fps,
+    )
     w = 2 * round(min(600.0, 364 * t.aspect) / 2)
     h = 2 * round(w / (2 * t.aspect))
     if min(w, h) < 32:
@@ -226,7 +245,21 @@ def make(out, group, refs, clips, views, token):
         raw = read_frame(p.folder / "plates" / f"{k}-{q:06d}.png", w, h)
         guide(raw, p, q, k, views)
         name = {"shot": "Lens", "side": "Profile", "top": "Overhead"}[k]
-        return label(raw, f"{p.title}    {name}    F{1 + q / 4:g}", TEAL if p is main else ORANGE)
+        marks = ""
+        if k == "side":
+            readouts = []
+            for r in p.take.spec:
+                z = plane(p, r)
+                block = p.data["actor." + r][q]
+                text = stage_guide(raw, block, z, views[k]["matrix"], views[k]["size"], t.aspect)
+                readouts.append(f"{r}  {text}")
+            if len("   ".join(readouts)) <= max(40, w / 9):
+                marks = "    " + "   ".join(readouts)
+            else:
+                marks = "    Actor planes    studs"
+        return label(
+            raw, f"{p.title}    {name}    F{1 + q / 4:g}" + marks, TEAL if p is main else ORANGE
+        )
 
     def synced(q):
         return np.hstack([reference(q), *[shot(p, "shot", q) for p in group]])
@@ -240,7 +273,10 @@ def make(out, group, refs, clips, views, token):
                 synced(q),
                 *[
                     np.hstack(
-                        [detail_crop(item, q, group[-1].who, w, h), *[shot(p, v, q) for p in group]]
+                        [
+                            detail_crop(item, q, group[-1].who, w, h),
+                            *[shot(p, v, q) for p in group],
+                        ]
                     )
                     for item, v in zip(group, ("side", "top"))
                 ],
@@ -285,6 +321,7 @@ def make(out, group, refs, clips, views, token):
             fps=t.fps,
             cuts=sorted(t.cuts),
             subjects=list(t.spec),
+            support="support.json",
             references=available,
             clips=entries,
             views=views,

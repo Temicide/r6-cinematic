@@ -106,6 +106,7 @@ class Project:
             )
         with np.load(folder / "played.npz", allow_pickle=False) as sampled:
             result = Playback(sampled, self.refs)
+        result.plane = 0.0 if self.classic else float(t.actors[self.role].at[2])
         result.issues = issues
         result.folder = folder
         result.blend = blend

@@ -280,3 +280,9 @@ These are development controls. The cast, actions, reference marks and story wer
 - The isolated client rehearsal used a stock colour-coded cast and a plain sphere. Two keyboard activations fired the three cues in order, removed the cast and returned the player camera. A subsequent movement input travelled 6.13 studs. The longest render interval was 79.5 ms under concurrent compute load. The original game trigger, production avatars and textured prop were outside that test.
 
 Inspect the clip and both takes when judging weight, anticipation and timing. Tracking on the wide shot was inconclusive. A passed assembly test or a set of readable screenshots cannot establish artistic quality or successful input recovery.
+
+## Checking support through a camera move
+
+In a local 48-drawing seated study the lens followed the torso. The profile showed that every block left the floor between two hand plants. Reopened Blender playback put the gap from 11.25 through 19.75 with a peak of 0.893 studs at 14.75. The first suggested slow view missed both edges. Including the surrounding loads expanded it to 7–24. The paired test decoded 48 full-speed frames and 69 quarter-frame samples. In the revised take the supporting arm stayed on the plane. This comparison checks the review tools on an exposed example. It does not demonstrate automatic detection of the intended contact.
+
+A separate two-actor rehearsal checked each performer over 285 samples. Neither actor left the plane completely. The measurements describe the six blocks and their orientation. Use the real set for surface shape and height and the reference for acting intent.

@@ -113,6 +113,208 @@ def samples(t):
 
 
 class ReelTests(unittest.TestCase):
+    def test_verified_support_clock_roles_and_table(self):
+        from watch_focus import check_support, support_notes, support_record
+
+        t = self.base
+        who = next(iter(t.spec))
+        record = support_record(self.original["actor." + who], 0.0, t.cuts)
+        meta = {"fps": t.fps, "frames": t.n}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp).resolve()
+            self.assertFalse(check_support(p, meta, [who], False))
+            support_notes(p, {"Draft": {who: record}}, t.fps)
+            meta["support"] = "support.json"
+            self.assertTrue(check_support(p, meta, [who], False))
+            with self.assertRaises(ValueError):
+                check_support(p, meta, [who], True)
+            with self.assertRaises(ValueError):
+                check_support(p, meta, ["Other"], False)
+            for k, v in (("fps", 80), ("frames", t.n + 1), ("support", "../support.json")):
+                with self.assertRaises(ValueError):
+                    check_support(p, dict(meta, **{k: v}), [who], False)
+
+    def test_floor_clearance_uses_rotated_blocks_and_actor_height(self):
+        from watch_focus import heights, support_record
+
+        world = self.original["actor.Scout"].copy()
+        plane = -3.75
+        from space import SIZES, SIGN
+
+        for z in (plane, 0.0, 2.8):
+            expected = np.stack(
+                [
+                    (m[:, None, 2, 3] + (m[:, 2, :3] @ (SIGN * (SIZES[p] * 0.5)).T)).min(1) - z
+                    for p, m in zip(PARTS, world.transpose(1, 0, 2, 3))
+                ],
+                1,
+            )
+            np.testing.assert_allclose(heights(world, z), expected, atol=1.0e-10)
+            self.assertEqual(support_record(world, z, {1})["plane"], z)
+        with self.assertRaises(ValueError):
+            support_record(world[:-1], plane, {1})
+        world[7, 1, 2, 3] = np.nan
+        with self.assertRaises(ValueError):
+            heights(world, plane)
+
+    def test_visible_floor_gaps_restart_at_cuts_and_include_subframes(self):
+        from watch_focus import support_record
+
+        w = np.tile(np.eye(4), (25, 6, 1, 1))
+        w[:, :, 2, 3] = 5
+        w[:, 2, 2, 3] = 2
+        w[3:11, 2, 2, 3] += 0.25
+        w[5, 2, 2, 3] += 0.125
+        w[11, 2, 2, 3] -= 0.1
+        w[17, 2, 2, 3] += 0.4
+        s = support_record(w, 1.0, {1, 3})
+        self.assertEqual(s["samples"], 25)
+        self.assertEqual(
+            [(q["first"], q["last"], q["side"]) for q in s["excursions"]],
+            [
+                (1.75, 2.75, "above"),
+                (3.0, 3.5, "above"),
+                (3.75, 3.75, "below"),
+                (5.25, 5.25, "above"),
+            ],
+        )
+        self.assertEqual(s["excursions"][0]["peak"], 2.25)
+        self.assertEqual(s["excursions"][0]["clearance"], 0.375)
+        self.assertEqual(s["excursions"][0]["part"], "right_arm")
+        self.assertEqual(s["excursions"][2]["clearance"], -0.1)
+
+    def test_distinguish_loaded_corner_from_sliding_and_rolling(self):
+        from watch_focus import support_record
+
+        w = np.tile(np.eye(4), (21, 6, 1, 1))
+        w[:, :, 2, 3] = 6.0
+        leg = w[:, 4]
+        leg[:, 2, 3] = 1.0
+        leg[:, 0, 3] = np.linspace(0, 0.72, 21)
+        slip = support_record(w, 0.0, {1})["near"][0]
+        self.assertEqual(slip["best_corner_drift"], 0.72)
+        self.assertEqual(slip["end_drift"], 0.72)
+        self.assertEqual(slip["common_corners"], 4)
+        for i, theta in enumerate(np.linspace(0, 0.77, 21)):
+            x, y = np.cos(theta), np.sin(theta)
+            r = np.array([[x, 0, y], [0, 1, 0], [-y, 0, x]])
+            leg[i, :3, :3] = r
+            leg[i, :3, 3] = -r @ np.array([0.5, 0, -1])
+        pivot = support_record(w, 0.0, {1})["near"][0]
+        self.assertAlmostEqual(pivot["best_corner_drift"], 0.0)
+        self.assertEqual(pivot["common_corners"], 2)
+        self.assertGreater(pivot["end_drift"], 0.1)
+        leg[-1, :3, :3] = np.diag([1, -1, -1])
+        leg[-1, :3, 3] = [0, 0, 1]
+        self.assertIsNone(support_record(w, 0.0, {1})["near"][0]["best_corner_drift"])
+
+    def test_floor_projection_respects_depth_aspect_and_raised_origin(self):
+        from watch_views import stage_guide
+        from scene_reel import project_points
+
+        w = np.tile(np.eye(4), (6, 1, 1))
+        w[:, 2, 3] = 7.0
+        w[5, :3, 3] = [0.4, 0.7, 2.2]
+        keep = w.copy()
+        angle = 0.17
+        x, y = np.cos(angle), np.sin(angle)
+        view = np.array([[1.0, 0, 0, 0], [0, y, -x, 14], [0, x, y, 0], [0, 0, 0, 1]])
+        view[:3, 3] = np.array([0.0, 0.0, 1.0]) + view[:3, 2] * 13
+        for a, b in ((320, 200), (192, 384)):
+            picture = np.zeros((b, a, 3), np.uint8)
+            text = stage_guide(picture, w, 1.0, view, 8.0, a / b)
+            self.assertIn("L leg", text)
+            self.assertIn("+0.20", text)
+            uv = project_points(
+                "side",
+                0,
+                np.array([[0.4, 0.7, 1.0]]),
+                dict(aspect=a / b),
+                {"side": dict(matrix=view, size=8.0)},
+            )
+            s, t = np.round(uv[0, :2] * [a, b]).astype(int)
+            self.assertGreater(int(picture[t, s].max()), 80)
+            self.assertLess(int(np.any(picture, axis=-1).mean() * 100), 2)
+        np.testing.assert_array_equal(keep, w)
+
+    def test_select_a_floating_transition_in_played_support(self):
+        from watch_focus import moments
+        from motion_evidence import ENDS
+
+        n = 50
+        w = np.tile(np.eye(4), (4 * n - 3, 6, 1, 1))
+        w[:, :, 2, 3] = 2
+        w[:, 2, 2, 3] = 1.0
+        w[36:67, 2, 2, 3] += np.sin(np.linspace(0, np.pi, 31)) * 0.38
+        z = np.zeros(n, bool)
+        p = SimpleNamespace(world=w, plane=0.0, count=n, trunk=np.zeros((n, 2, 2)))
+        p.refs = SimpleNamespace(
+            air=z.copy(),
+            measured=~z,
+            cut=np.arange(n) == 0,
+            cuts={1},
+            support=np.zeros((n, 4), bool),
+            trunk=p.trunk,
+            fps=24,
+            hold=z,
+        )
+        joints = max(ENDS) + 1
+        d = SimpleNamespace(
+            arrays={
+                "image": np.zeros((n, joints, 2)),
+                "seen": np.ones((n, joints), bool),
+                "played_screen": np.zeros((n, 4, 2)),
+            },
+            details={"review": []},
+        )
+        checks = moments(p, d)
+        self.assertEqual(checks[0]["frame"], 14)
+        self.assertIn("gap", checks[0]["question"])
+        p.refs.air[8:20] = True
+        self.assertFalse(any("gap" in row["question"] for row in moments(p, d)))
+
+    def test_watch_leaves_both_boundaries_inside_the_shot(self):
+        from watch_focus import include_support_edges
+
+        w = np.tile(np.eye(4), (317, 6, 1, 1))
+        w[:, :, 2, 3] = 1
+        w[41:76, :, 2, 3] += 0.39
+        w[55, :, 2, 3] += 0.05
+        r = SimpleNamespace(air=np.zeros(80, bool), cut=None, cuts={1, 21, 61}, fps=24)
+        p = SimpleNamespace(refs=r, plane=0.0, count=80, world=w)
+        frames = {15}
+        f = include_support_edges(p, frames)
+        self.assertIn(11, f)
+        self.assertIn(20, f)
+        self.assertTrue(all(0 < x < 21 for x in f))
+        self.assertEqual(frames, {15})
+        self.assertEqual(include_support_edges(p, {23}), {23})
+        r.air[14] = True
+        self.assertEqual(include_support_edges(p, {15}), {15})
+        r.air[:] = False
+        w[76:80, :, 2, 3] += 0.7
+        f = include_support_edges(p, {20})
+        self.assertIn(11, f)
+        self.assertNotIn(21, f)
+        w[80:239, :, 2, 3] += 0.4
+        w[141, :, 2, 3] += 0.01
+        f = include_support_edges(p, {36})
+        self.assertEqual(f, {21, 36, 60})
+
+    def test_motion_panel_fits_both_layouts_and_does_not_touch_data(self):
+        from watch_views import support_panel
+
+        a = np.tile(np.arange(6.0), (12, 1))
+        b = a.copy()
+        b[6, 4] = -0.38
+        for w, h in [(94, 64), (642, 360), (201, 297)]:
+            p = support_panel(w, h, [a, b], 6)
+            self.assertEqual(p.shape, (h + 32, w, 3))
+            self.assertTrue(p.any())
+            self.assertFalse(np.array_equal(p, support_panel(w, h, [a], 6)))
+        self.assertEqual(b[6, 4], -0.38)
+        self.assertEqual(a[6, 4], 4.0)
+
     @classmethod
     def setUpClass(cls):
         cls.base = cast()
@@ -291,7 +493,13 @@ class ReelTests(unittest.TestCase):
             np.savez_compressed(folder / "draft.npz", **self.original)
             write(
                 watch / "timing.json",
-                dict(frames=24, fps=24, cuts=[1, 19], source="raw", clips=[dict(first=6, last=16)]),
+                dict(
+                    frames=24,
+                    fps=24,
+                    cuts=[1, 19],
+                    source="raw",
+                    clips=[dict(first=6, last=16)],
+                ),
             )
             still = watch / "test.jpg"
             still.write_bytes(b"test payload")
