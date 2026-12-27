@@ -6,14 +6,14 @@ Start with the agreed story, an authorized clip and an unposed study. Keep the s
 
 ```sh
 python scripts/r6.py block "$STUDY" --detector human --tripod --travel --out "$TAKE" --build
-python scripts/r6.py direct "$TAKE" --out "$REVIEW" --movie
+python scripts/r6.py direct "$TAKE" --out "$REVIEW" --watch
 ```
 
 This solve needs a single connected performance with a visible floor, full sampling and automatic support. It limits the special fit to 2,000 frames. Split longer footage on real shot boundaries. Use ordinary human detection with measured points for an uncertain subject, a moving camera, stylized perspective or a cropped body. With an authored root and a reliable lens, `--travel --support free` disables estimated prints.
 
 ## Check each decision in playback
 
-1. **Follow one person.** Compare the first clear chest, the crossing and the last clear chest. A fast turn can move the hip and neck together. Repeated stretches where just one moves can indicate two bodies in a single pose. The reader rechecks that case against a separate person track. It looks for agreement across distant parts of the original. When identity stays ambiguous, reduce the region or supply marks. Inspect gaps as well as accepted joints.
+1. **Follow one person.** A new study remembers the normalized `--box`, including an explicit crop within the picture. Blocking reuses it unless you override it. Without a saved area the reader searches the full frame. Use exactly the same rectangle when comparing approaches. Compare the first clear chest, the crossing and the last clear chest. A fast turn can move the hip and neck together. Repeated stretches where just one moves can indicate two bodies in a single pose. The reader rechecks that case against a separate person track. It looks for agreement across distant parts of the original. When identity stays ambiguous, reduce the region or supply marks. Inspect gaps as well as accepted joints.
 2. **Locate the turn in the torso.** Compare face direction, which shoulder hides the chest, hip width, and the step that takes weight. Keep the floor fixed. An in-place twist should change the silhouette while a stationary background stays still. A flipped body can put both wrists close to the right pixels. Check from the side.
 3. **Read the foot from heel through toe.** Look for a planted end rolling through one footprint. A one-frame thigh reversal can create a visible twitch while the tip hardly moves. The local repair checks adjacent keys, follows the loaded end, tests clearance and protects marks, cuts, flights, holds and pinned frames. Check each reported `supported_rolls` range and a few frames either side. A real change of direction needs its own key.
 4. **Separate a tuck from a step.** If both shoes rise together in a nearly straight-on jump, one rigid leg can appear to shorten. Inspect both ends of the jump and the changing space below the pelvis. The paired fit needs two measured ankles, similar heights and a stable torso. It preserves the takeoff and landing keys. For a scissor kick or a staggered landing, provide the separate plants and flight manually.

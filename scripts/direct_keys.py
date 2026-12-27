@@ -64,7 +64,7 @@ def row(d):
 
 def validate(d, token, info, b):
     """Only authored frames may change. Never take a URL, Python or file path from a proposal."""
-    fields(d, "source intent protect goals trials", "direction")
+    fields(d, "source intent protect goals trials visual", "direction")
     if d.get("source") != token:
         raise ValueError("Study, story or playback source changed. Inspect it again before posing.")
     text(d.get("intent"), "performance and timing to retain")
@@ -79,7 +79,7 @@ def validate(d, token, info, b):
     for a, e in b.refs.sheets:
         protect.update(range(a + 1, e + 1))
     goals = {}
-    for g in seq(d.get("goals"), "goals"):
+    for g in seq(d.get("goals", []), "goals"):
         fields(g, "part frame at weight", "goal")
         f = frame(g.get("frame"), n, "goal")
         part = g.get("part")
@@ -95,8 +95,14 @@ def validate(d, token, info, b):
         if weight <= 0:
             raise ValueError("Give each goal a positive weight")
         goals[f, part] = (aim, weight)
-    trials = seq(d.get("trials"), "trials")
-    if not goals or not 1 <= len(trials) <= 12:
+    if "visual" in d:
+        from watch_motion import prepare
+
+        anchors, trials = prepare(d, b, protect, goals)
+        protect.update(anchors)
+    else:
+        trials = seq(d.get("trials"), "trials")
+    if (not goals and "visual" not in d) or not 1 <= len(trials) <= 12:
         raise ValueError("Give visible goals and 1 to 12 alternatives")
     checked = []
     for t in trials:
@@ -109,7 +115,7 @@ def validate(d, token, info, b):
         edits = {frame(f, n, "edit"): row(r) for f, r in keys.items()}
         if set(edits) & protect:
             raise ValueError(f"Protected pose, cut, exposure or corrected anchor in {name}")
-        if not any(f in edits for f, _ in goals):
+        if goals and not any(f in edits for f, _ in goals):
             raise ValueError("Each proposed edit must cover an observed goal")
         checked.append((name, reason, edits))
     return protect, goals, checked

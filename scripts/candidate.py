@@ -32,6 +32,7 @@ def study(src, opts):
     if guide.get("audio"):
         extras.append(guide["audio"])
     return dict(
+        actor_region=guide.get("actor_region", "0,0,1,1"),
         clip="clip" in guide,
         frames=count,
         fps=guide["fps"],

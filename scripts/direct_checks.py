@@ -22,7 +22,7 @@ def marks(b, goals):
 def grade(b, goals):
     d = marks(b, goals)
     return dict(
-        error=float(np.average(d, weights=[w for _, w in goals.values()])),
+        error=float(np.average(d, weights=[w for _, w in goals.values()])) if goals else None,
         distances=d.tolist(),
         motion_errors=b.issues,
         playback=b.summary(),

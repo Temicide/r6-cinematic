@@ -113,6 +113,14 @@ def box_arg(value):
     return q
 
 
+def actor_region(plan, opts):
+    if opts.box is not None:
+        return opts.box
+    if getattr(opts, "recording", None):
+        return "0,0,1,1"
+    return plan.get("actor_region", "0,0,1,1")
+
+
 def observations(plan, paths, marks, opts):
     n = plan["frames"]
     unknown = set(marks) - {
@@ -176,7 +184,7 @@ def observations(plan, paths, marks, opts):
         "support", opts.support
     ) == "stand":
         raise ValueError("Use free support for travel, individual plants or a flight")
-    box = box_arg(opts.box)
+    box = box_arg(actor_region(plan, opts))
     rows, rejected = {}, {}
     if opts.assist and not manual:
         raise ValueError("Use --assist only with frames in --marks")
@@ -353,6 +361,14 @@ def solve(opts):
         raise ValueError("Use auto, stand or free support")
     original = (src / story.FILE).read_bytes()
     plan = candidate.study(src, opts)
+    # An immediate block and a later block must see the same actor. A small
+    # difference in margins can redirect the full-frame detector to a bystander.
+    if opts.box is None:
+        from copy import copy
+
+        opts = copy(opts)
+        opts.box = actor_region(plan, opts)
+    box_arg(opts.box)
     n = plan["frames"]
     if getattr(opts, "retarget", "solver") == "m11":
         if opts.recording or not plan["clip"]:

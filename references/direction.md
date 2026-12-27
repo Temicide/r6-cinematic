@@ -6,6 +6,8 @@ Start with a single measured actor on a full-rate timeline. Read the agreed stor
 
 ## First watch the motion
 
+Start with [visual direction and the rollback decision](visual.md) for a measured take. `--watch` renders the reloaded Blender scene, the entire ordered comparison and consecutive beat views. This page describes the numerical data, optional guides, lighter diagnostic drawings and a separate goal-based search. The goal search can rank several proposals. Visual direction compares one change and waits for an explicit decision.
+
 ```sh
 python "$R" direct "$TAKE" --out work/read-01 --movie
 python "$R" poses work/read-01 --first 20 --last 27 --part right_arm
@@ -64,7 +66,7 @@ python "$R" direct work/test-01/take --out work/read-02 --movie
 
 ## Decide from the replays
 
-Examine `report.json` and `take/best.blend`. The tool samples all six blocks and the lens four times per frame in a disposable Blender process. It checks for changes outside the edit, new separations and intersections, floor errors, support drift, side exchanges, speed spikes and losses at visible points. A detached block cannot win by getting the tip right. Only a measurable gain at the animator's goals can be retained. Rejected trials leave the source untouched. If every trial fails, the copy keeps the original. Numeric checks have tolerances and cannot judge intent. An existing defect can still be present.
+Examine `report.json` and `take/best.blend`. The tool samples all six blocks and the lens four times per frame in a disposable Blender process. It checks for changes outside the edit, new separations and intersections, floor errors, support drift, side exchanges, speed spikes and losses at visible points. A detached block cannot win by getting the tip right. In the goal-based search only a measurable gain at the animator’s goals can be retained. Rejected trials leave the source untouched. If every trial fails, the copy keeps the original. Numeric checks have tolerances and cannot judge intent. An existing defect can still be present.
 
 Review the new take in Blender and in Studio, including the unedited beats. Check the silhouette at game scale, contact from another angle, shoulder seams, weight transfer, clipping, gaze and the return to play. If the safer-looking score reads worse, keep the earlier take. Try a new plan based on that take's review. Repeat while there is a specific, defensible gain. Record the kept path, source hash, frame ranges, what improved, remaining concerns and verification in the private animation folder. On resume, read that record and STORY.md before continuing. A release still requires the ordinary build and review.
 

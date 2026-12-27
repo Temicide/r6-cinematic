@@ -551,7 +551,11 @@ def prepare(opts):
     with TemporaryDirectory(dir=dest.parent) as temp:
         folder = Path(temp) / dest.name
         (folder / "refs").mkdir(parents=True)
-        source = {"fps": fps, "stills": []}
+        from reference_block import box_arg
+
+        region = getattr(opts, "box", "0,0,1,1")
+        box = box_arg(region)
+        source = {"fps": fps, "stills": [], "actor_region": region}
         name(opts.name)
         count = 48 if opts.frames is None else opts.frames
         cuts = []
@@ -569,7 +573,6 @@ def prepare(opts):
             if count < 2:
                 raise ValueError("Choose two or more delivery frames, or supply a still instead")
             cuts = index(folder, src)
-            box = [float(x) for x in opts.box.split(",")]
             groups = exposures(folder, count, cuts, box)
             source.update(clip=src, frames=count, cuts=cuts)
             if opts.audio and src["audio_present"]:

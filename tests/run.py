@@ -349,6 +349,114 @@ class Portable(unittest.TestCase):
             self.assertEqual(result["trials"][1]["changed_frames"], [5])
             self.assertEqual(load(src / "motion.json"), plan)
             self.assertTrue((out / "take/best.blend").is_file())
+            if MEDIA:
+                import cv2
+                from watch_choice import packet, coverage, stamp
+
+                # A moving dot represents the independent fixture exposure.
+                (src / "ref").mkdir()
+                for i in range(1, 9):
+                    tile = np.zeros((200, 300, 3), np.uint8)
+                    cv2.circle(tile, (20 * i, 64), 10, (220, 175, 102), -1)
+                    self.assertTrue(cv2.imwrite(str(src / "ref" / f"{i:04d}.jpg"), tile))
+                invoke(root, "direct", src, "--out", "watch", "--watch", "--beats", "3-7")
+                w = root / "watch"
+                first = load(w / "report.json")
+                self.assertNotEqual(first["source"], d["source"])
+                _, _, clock = packet(w, first["source"], first["watch"], False)
+                self.assertEqual(clock["windows"][0]["count"], 17)
+                self.assertEqual(clock["windows"][0]["plates"][0]["frames"], [3, 4, 5, 6, 7])
+                for where, wrong in (("count", 16), ("file", "replay.mp4")):
+                    bad_clock = copy.deepcopy(clock)
+                    bad_clock["windows"][0][where] = wrong
+                    with self.assertRaises(ValueError):
+                        coverage(w / "watch", bad_clock, first)
+                bad_clock = copy.deepcopy(clock)
+                bad_clock["windows"][0]["plates"][0]["frames"][3] = 3
+                with self.assertRaises(ValueError):
+                    coverage(w / "watch", bad_clock, first)
+
+                def visual_plan(item):
+                    revision = copy.deepcopy(item)
+                    del revision["keys"]["5"]["lean"]
+                    return dict(
+                        d,
+                        source=first["source"],
+                        trials=[revision],
+                        visual=dict(
+                            watch=first["watch"],
+                            reference="The hand falls straight down.",
+                            problem="On frame five the shoulder skips sideways.",
+                            expected="Keep the shoulder in place and let the arm settle.",
+                            anchors=[
+                                dict(frame=4, reason="Starts at the socket."),
+                                dict(frame=6, reason="Rest is correct."),
+                            ],
+                            uncertain=[],
+                            channels=["right_arm"],
+                            **{"from": 4, "to": 6},
+                        ),
+                    )
+
+                write(root / "plan.json", visual_plan(trial))
+                args = ["direct", src, "--review", w, "--watch", "--beats", "3-7"]
+                invoke(root, *args, "--out", "show", "--plan", "plan.json")
+                q = root / "show"
+                comparison = load(q / "report.json")
+                self.assertTrue(comparison["candidate"], comparison["trials"])
+                self.assertEqual(stamp(q, comparison), comparison["comparison"])
+                self.assertFalse((q / "take").exists())
+                key = {k: comparison[k] for k in ["source", "comparison", "watch"]}
+                decision = dict(
+                    key,
+                    choice="revision",
+                    at_speed="The shoulder stays seated.",
+                    sequence="Frames four through six keep the wrist underneath.",
+                    verdict="The unwanted lateral skip is gone.",
+                )
+                choose = ["direct", src, "--review", q]
+                write(root / "keep.json", decision)
+                invoke(root, *choose, "--decision", "keep.json", "--out", "accepted")
+                self.assertEqual(
+                    load(root / "accepted/report.json")["kept_sha256"], comparison["candidate"]
+                )
+                write(
+                    root / "decline.json",
+                    dict(decision, choice="draft", verdict="Preserve the original."),
+                )
+                invoke(root, *choose, "--decision", "decline.json", "--out", "back")
+                self.assertEqual(load(root / "back/take/motion.json"), plan)
+                self.assertEqual(load(src / "motion.json"), plan)
+                sheet = q / "watch" / "beat-01-001.jpg"
+                sheet.write_bytes(sheet.read_bytes() + b"moved")
+                invoke(
+                    root,
+                    *choose,
+                    "--decision",
+                    "keep.json",
+                    "--out",
+                    "stale",
+                    fail="changed after review",
+                )
+                self.assertFalse((root / "stale").exists())
+                write(root / "reject.json", visual_plan(bad))
+                invoke(root, *args, "--out", "reject", "--plan", "reject.json")
+                rejected = load(root / "reject/report.json")
+                self.assertFalse(rejected["candidate"])
+                write(root / "forced.json", dict(decision, **{k: rejected[k] for k in key}))
+                invoke(
+                    root,
+                    "direct",
+                    src,
+                    "--review",
+                    "reject",
+                    "--decision",
+                    "forced.json",
+                    "--out",
+                    "forced",
+                    fail="rejected trial",
+                )
+                self.assertFalse((root / "forced").exists())
             self.assertNotEqual(token(project(out / "take", False)), d["source"])
             invoke(
                 root,
@@ -1794,6 +1902,7 @@ assert s.camera.get('r6_shot')==1
         )
         folder = root / "take"
         src = load(folder / "study.json")
+        self.assertEqual(src["actor_region"], "0,0,1,1")
         self.assertEqual((src["frames"], src["cuts"]), (12, [7]))
         with Image.open(folder / "ref/0001.jpg") as im:
             self.assertEqual(im.size, (160, 90))

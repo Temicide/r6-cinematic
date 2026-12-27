@@ -109,6 +109,231 @@ def guide(path):
 
 
 class ReferenceTests(unittest.TestCase):
+    def visual_take(self):
+        from types import SimpleNamespace
+
+        n = 10
+        refs = SimpleNamespace(
+            cuts={1},
+            fps=24,
+            sheets=[],
+            guard={1, n},
+            aspect=1.7,
+            cut=np.arange(n) == 0,
+            hold=np.zeros(n, bool),
+            support=np.zeros((n, 4), bool),
+            air=np.zeros(n, bool),
+            mass=(2, 1, 1, 1, 1, 1),
+            measured=np.ones(n, bool),
+            trunk=np.zeros((n, 2, 2)),
+        )
+        count = (n - 1) * 4 + 1
+        world = np.tile(np.eye(4), (count, 6, 1, 1))
+        world[:, :, :, 3] = [0.0, 0.0, -10.0, 1.0]
+        return SimpleNamespace(
+            count=n,
+            refs=refs,
+            grid=4,
+            world=world,
+            p=world[::4],
+            all_lens=np.tile(np.eye(4), (count, 1, 1)),
+            all_fov=np.full(count, 48.0),
+            trunk=refs.trunk.copy(),
+            sole=np.ones((count, 6)),
+        )
+
+    def visual_note(self):
+        return dict(
+            watch="review",
+            reference="The fingers clear the head.",
+            problem="Hand drops to the waist.",
+            expected="Keep a high preparation into the reach.",
+            channels=["right_arm"],
+            anchors=[dict(frame=3, reason="Load"), dict(frame=8, reason="Reach")],
+            uncertain=[dict(part="right_arm", reason="Overlapping arms.", **{"from": 5, "to": 6})],
+            **{"from": 3, "to": 8},
+        )
+
+    def test_watch_ranges_reset_at_a_cut(self):
+        from watch_views import spans
+
+        self.assertEqual(spans(22, {1, 7}, None, [1, 5, 6, 7, 22], 25), [[1, 6], [7, 11], [18, 22]])
+        self.assertEqual(
+            spans(12, {1, 9}, ["3-5", "2-3", "4-8", "9-11"], [], 24), [[2, 8], [9, 11]]
+        )
+        for s in ["0-5", "6-2", "6-7", "5-14", "1.5-2", "2-3*", "-4"]:
+            with self.assertRaises(ValueError):
+                spans(12, {1, 7}, [s], [], 24)
+
+    def test_watch_an_occlusion_and_release_in_the_presence_of_camera_motion(self):
+        from types import SimpleNamespace
+        from watch_focus import moments
+
+        b = self.visual_take()
+        b.refs.fps = 8
+        b.refs.hold[1:3] = True
+        curve = np.arange(b.count)[:, None, None] * 0.14
+        b.trunk += curve
+        b.refs.trunk += curve
+        v = SimpleNamespace(
+            arrays=dict(
+                seen=np.ones((b.count, 21), bool),
+                image=np.zeros((b.count, 21, 2)) + curve,
+                played_screen=np.zeros((b.count, 4, 2)) + curve,
+            ),
+            details=dict(review=[]),
+        )
+        v.arrays["seen"][7:, 5] = False
+        motion = moments(b, v)
+        self.assertEqual([x["frame"] for x in motion], [4, 8])
+        self.assertEqual(motion[1]["part"], "right_arm")
+        b.refs.cut[7] = True
+        self.assertEqual([x["frame"] for x in moments(b, v)], [4])
+        v.details["review"] = [dict(first=6, part="left_leg", check="arc reversal")]
+        self.assertIn(6, [x["frame"] for x in moments(b, v)])
+
+    def test_watch_protects_declared_anchors_and_only_the_requested_arm(self):
+        from direct_keys import validate
+
+        b = self.visual_take()
+        z = self.visual_note()
+        trial = dict(
+            name="A",
+            reason="Load on the way up.",
+            keys={"5": {"right_arm": {"direction": [1, 0, 0]}}},
+        )
+        plan = dict(source="version", intent="Reach", visual=z, trials=[trial])
+        info = {"frames": {}}
+        locked, _, checked = validate(plan, "version", info, b)
+        self.assertEqual(locked, {1, 3, 8, 10})
+        self.assertEqual(list(checked[0][2]), [5])
+        for update in [
+            dict(anchors=z["anchors"][:1]),
+            dict(channels=["right_leg"]),
+            dict(channels=["right_arm"] * 2),
+            dict(uncertain=None),
+            dict(problem=" "),
+            dict(balance="balance in air"),
+            {"to": 5},
+        ]:
+            with self.assertRaises(ValueError):
+                validate(dict(plan, visual=dict(z, **update)), "version", info, b)
+        for update in [
+            dict(protect=[5]),
+            dict(trials=[trial, trial]),
+            dict(trials=[dict(trial, keys={"3": trial["keys"]["5"]})]),
+        ]:
+            with self.assertRaises(ValueError):
+                validate(dict(plan, **update), "version", info, b)
+        b.refs.cuts.add(6)
+        with self.assertRaises(ValueError):
+            validate(plan, "version", info, b)
+
+    def test_auto_torso_target_never_supersedes_a_pin_or_a_hold(self):
+        from direct_keys import validate
+
+        b = self.visual_take()
+        b.refs.guard.add(5)
+        b.refs.torso_only = {5}
+        z = self.visual_note()
+        trial = dict(
+            name="A",
+            reason="Recover hand",
+            keys={"5": {"right_arm": {"direction": [0.4, 0.1, 0.2]}}},
+        )
+        d = dict(source="s", intent="Reach", visual=z, trials=[trial])
+        with self.assertRaises(ValueError):
+            validate(d, "s", {"frames": {}}, b)
+        d["goals"] = [dict(part="right_arm", frame=5, at=[0.3, 0.4])]
+        locks, _, _ = validate(d, "s", {"frames": {}}, b)
+        self.assertNotIn(5, locks)
+        for info in [
+            dict(frames={}, pins=[5]),
+            dict(frames={"5": {"method": "marks"}}),
+            dict(frames={"5": {"method": "2d", "corrected": {"hip": [0.4, 0.4]}}}),
+        ]:
+            with self.assertRaises(ValueError):
+                validate(d, "s", info, b)
+        with self.assertRaises(ValueError):
+            validate(dict(d, protect=[5]), "s", {"frames": {}}, b)
+        b.refs.sheets = [(4, 7)]
+        with self.assertRaises(ValueError):
+            validate(d, "s", {"frames": {}}, b)
+
+    def test_watch_timing_uses_the_chosen_subframe_without_overwriting_a_hold(self):
+        from watch_motion import timing
+
+        b = self.visual_take()
+        b.world[15, 2, :3, 2] = [0, 1, 0]
+        q = dict(part="right_arm", frame=5, read=4.75, **{"from": 4, "to": 6})
+        keys = {}
+        timing(q, b, keys, (3, 8), set())
+        self.assertEqual(keys, {"5": {"right_arm": {"direction": [0, -1, 0]}}})
+        timing(dict(q, pivot="center"), b, keys := {}, (3, 8), set())
+        self.assertEqual(keys["5"]["right_arm"]["seat"], [0, 1, 0])
+        with self.assertRaises(ValueError):
+            timing(q, b, {}, (3, 8), {5})
+        for at_tick in [4, 4.1, 5, 6]:
+            with self.assertRaises(ValueError):
+                timing(dict(q, read=at_tick), b, {}, (3, 8), set())
+        b.refs.hold[4] = True
+        with self.assertRaises(ValueError):
+            timing(q, b, {}, (3, 8), set())
+        b.refs.hold[:] = False
+        b.refs.support[4, 0] = True
+        with self.assertRaises(ValueError):
+            timing(q, b, {}, (3, 8), set())
+
+    def test_no_change_outside_the_beat_or_unrelated_channel_at_quarters(self):
+        from watch_motion import audit
+
+        a, b = self.visual_take(), self.visual_take()
+        note = self.visual_note()
+        self.assertTrue(audit(a, b, note, {}))
+        b.world[17, 2, 0, 3] += 0.05
+        result = {}
+        self.assertFalse(audit(a, b, note, result))
+        self.assertEqual(result["affected_range"], [5.25, 5.25])
+        b.world[17, 3, 0, 3] += 0.01
+        self.assertIn("unaffected", " ".join(audit(a, b, note, {})))
+        b.world[8, 2, 0, 3] += 0.05
+        self.assertIn("escaped", " ".join(audit(a, b, note, {})))
+
+    def test_flight_preserves_relative_blocks_and_mass_path_even_between_keys(self):
+        from watch_motion import audit
+
+        a, b = self.visual_take(), self.visual_take()
+        note = dict(self.visual_note(), balance="Keep the same airborne path")
+        a.refs.air[:] = b.refs.air[:] = True
+        # A pre-existing one-sample hiccup in the torso is eliminated
+        # by moving the arm. Net world-space centre of mass is unchanged.
+        a.world[17, :, 0, 3] += 0.01
+        a.world[17, 2, 0, 3] -= 0.07
+        self.assertEqual(audit(a, b, note, {}), [])
+        b.world[17, 1, 2, 3] += 0.006
+        self.assertIn("second block", " ".join(audit(a, b, note, {})))
+        b.world[17, 1, 2, 3] -= 0.006
+        a.sole[17, 5] = 0
+        self.assertIn("grounded", " ".join(audit(a, b, note, {})))
+
+    def test_packet_hash_includes_timing_names_and_bytes(self):
+        from watch_views import signature
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            a = p / "timing.json"
+            a.write_bytes(b"1")
+            key = signature(p)
+            a.write_bytes(b"2")
+            self.assertNotEqual(key, signature(p))
+            a.write_bytes(b"1")
+            self.assertEqual(key, signature(p))
+            a.rename(p / "other")
+            self.assertNotEqual(key, signature(p))
+            a.symlink_to(p / "other")
+            with self.assertRaises(ValueError):
+                signature(p)
+
     def test_motion_guide_differentiates_in_seconds_without_bridging_cuts(self):
         from motion_evidence import rate, segment_axes, facing, JOINTS
 
@@ -997,6 +1222,32 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(hand["missing"], [4])
         self.assertAlmostEqual(hand["largest_step_error"], 0.02)
         self.assertNotIn("step_error", r["frames"][3]["points"]["right_wrist"])
+
+    def test_block_reuses_the_actor_region_unless_overridden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            marks = guide(src)
+            file = src / ("review.json" if candidate.CLASSIC else "study.json")
+            original = read(file)
+            for i, (saved, supplied, expected) in enumerate(
+                [
+                    ("0.1,.06,.88,.9", [], [0.1, 0.06, 0.88, 0.90]),
+                    ("0.1,.06,.88,.9", ["--box", "0,0,1,1"], [0, 0, 1, 1]),
+                    (None, [], [0, 0, 1, 1]),
+                ]
+            ):
+                file.write_text(
+                    json.dumps(original if saved is None else dict(original, actor_region=saved))
+                )
+                target = src / ("choice" + str(i))
+                params = options(src, "--marks", marks, "--out", target, *supplied)
+                self.assertEqual(solve(params), 0)
+                d = read(target / "observations/points.json")
+                self.assertEqual(d["region"], expected)
+            file.write_text(json.dumps(dict(original, actor_region="0,0,.8,nan")))
+            with self.assertRaisesRegex(ValueError, "box"):
+                solve(options(src, "--marks", marks))
+            self.assertFalse((src / "blocked").exists())
 
     def test_unobservable_action_never_becomes_event(self):
         with tempfile.TemporaryDirectory() as tmp:

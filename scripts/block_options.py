@@ -71,6 +71,24 @@ def register(commands, ingest, portable=False):
     direct.add_argument(
         "--box", help="Fallback normalized actor rectangle for older RTMW3D studies"
     )
+    direct.add_argument(
+        "--watch",
+        action="store_true",
+        help="Render synchronized real-time and slow comparisons of the fresh Blender scene",
+    )
+    direct.add_argument(
+        "--beats",
+        nargs="+",
+        metavar="A-B",
+        help="Inspect every frame and quarter-step of each inclusive range with --watch",
+    )
+    direct.add_argument(
+        "--review",
+        help="Existing draft watch folder for a visual edit, or comparison for a decision",
+    )
+    direct.add_argument(
+        "--decision", help="Commit a visual choice to a fresh editable copy after watching playback"
+    )
     direct.add_argument("--at", type=int, nargs="+", help="One-based frames to inspect as stills")
     direct.add_argument(
         "--movie", action="store_true", help="Create local matched playback with FFmpeg"
@@ -181,7 +199,9 @@ def register(commands, ingest, portable=False):
             cmd.add_argument("--frames", type=int, help="Duration in ticks for untimed stills")
         if not any(a.dest == "box" for a in cmd._actions):
             cmd.add_argument(
-                "--box", default="0,0,1,1", help="Subject bounds left,top,right,bottom in 0..1"
+                "--box",
+                default="0,0,1,1" if cmd is ingest else None,
+                help="Subject bounds left,top,right,bottom in 0..1. Defaults to the saved study area or the whole frame.",
             )
 
 

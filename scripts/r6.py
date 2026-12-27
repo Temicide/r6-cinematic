@@ -137,7 +137,9 @@ def parser():
     s.add_argument("--end", type=float, help="Exclusive source seconds")
     s.add_argument("--crop", help="x,y,width,height in displayed pixels")
     s.add_argument(
-        "--box", default=".02,.04,.98,.96", help="Subject area as left,top,right,bottom fractions"
+        "--box",
+        default="0,0,1,1",
+        help="Subject area as left,top,right,bottom fractions, saved for blocking",
     )
     s.add_argument(
         "--audio",

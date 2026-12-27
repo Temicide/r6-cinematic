@@ -96,14 +96,14 @@ Open `comparison.jpg`, `report.json` and `best.blend` under the new take's refin
 
 ### Direct the performance
 
-After blocking a single actor, [inspect the motion and edit a short passage](references/direction.md). The local tools pair the reference with Blender playback, expose frame-accurate measurements, and compare new posing decisions on separate takes. The animator or a connected agent chooses the poses. Keep private footage and review output outside the repository.
+Watch the source and the actual Blender motion together. [The visual review](references/visual.md) produces a full-speed movie, ordered strips and a quarter-speed alternate view. The animator or connected agent identifies which poses work and which passage needs attention. Try one local curve or key change, play it again and record a keep or rollback decision. The CLI verifies the selected take. Keep private footage and review output outside the repository.
 
 ```sh
-python scripts/r6.py direct work/serve/take-01 --out work/read-01 --movie
+python scripts/r6.py direct work/serve/take-01 --out work/read-01 --watch
 python scripts/r6.py poses work/read-01 --first 5 --last 8 --part right_arm
 ```
 
-You can compare an optional articulated M11 or RTMW3D guide on the same take. The tool works without an R15 rig. A known [contact repair](references/direction.md#what-one-difficult-development-shot-showed) improved the strike with a small tradeoff in wrist smoothness.
+Start with `work/read-01/watch/replay.mp4`. Use `--beats 5-8` in a fresh output directory to inspect another passage. [Frame data and optional M11 or RTMW3D guides](references/direction.md) help with ambiguous depth. An R15 rig is optional. A new study remembers the subject region between commands. Use the same `--box` for every variation when comparing a performance.
 
 ## Install as a skill
 
