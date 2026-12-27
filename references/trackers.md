@@ -1,6 +1,6 @@
 # Point tracking versus the R6 reader
 
-The reader at commit [3dbe7a0](https://github.com/Temicide/r6-cinematic/commit/3dbe7a07aad2f01c06f7b5a3e97cd429d061a460) supplied identical observations to each tracker. The comparison fixes shot boundaries, subject selection, lens hints, the pose solver and support checks. It uses matching RGB frames up to 512 pixels on the long side and the same measured seed joints at the same frames. Each tracker propagates up to 15 frames forward and backward without crossing a cut. An additional run uses verified seeds to separate bad initialization from tracking drift.
+This historical comparison used a separate research reader. That reader is outside this distribution. It supplied identical observations to each tracker. The comparison fixes shot boundaries, subject selection, lens hints, the pose solver and support checks. It uses matching RGB frames up to 512 pixels on the long side and the same measured seed joints at the same frames. Each tracker propagates up to 15 frames forward and backward without crossing a cut. An additional run uses verified seeds to separate bad initialization from tracking drift.
 
 Seventeen studies cover 592 frames of known-pose and recorded motion including sprints, dives, turns, crossing limbs, overhead swings, overlapping actors and moving cameras. The reader measured 535 frames. A separate 112 frames of gameplay from four clips have 390 visible hand and foot annotations. These are local studies. The footage and trackers are absent from this project.
 

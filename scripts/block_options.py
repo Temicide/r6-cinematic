@@ -94,9 +94,9 @@ def register(commands, ingest, portable=False):
         )
         cmd.add_argument(
             "--detector",
-            choices=("auto", "r6", "human"),
+            choices=("auto", "human"),
             default="auto",
-            help="Single R6 block rig or human performance. Auto prefers a confident R6 read.",
+            help="Read a human performance or drawn figure. Auto uses the same human reader for video.",
         )
         cmd.add_argument(
             "--human-model",

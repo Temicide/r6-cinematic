@@ -23,7 +23,7 @@ from reference_block import observations, read, solve
 from reference_errors import assess
 from refine import spacing
 from retarget import floor, spin
-from screen_pose import load, observe
+
 from seating import matrix
 import story
 import candidate
@@ -904,36 +904,6 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual([e[:3] for e in window], [(2, 5, 0)])
         self.assertEqual(trimmed_runs(toe, floor + 0.22, 1), [])
 
-    def test_crop_batch_preserves_original_coordinates(self):
-        from screen_pose import multiple, predict, variations
-
-        net = load()
-        image = np.random.default_rng(772).integers(0, 256, (122, 183, 3), dtype=np.uint8)
-        box = np.array([0.25, 0.08, 0.75, 0.92])
-        moves = [(0, 0, 1, 0), (0.06, -0.03, 0.91, 17), (-0.04, 0.03, 1.12, -28)]
-        batch = multiple(net, *variations(image, box, "right", moves))
-        self.assertEqual(len(batch), len(moves))
-        for (x, y, scale, roll), values in zip(moves, batch):
-            window = box + np.tile([0.5 * x, 0.84 * y], 2)
-            for value, truth in zip(values, predict(net, image, window, "right", scale, roll)):
-                np.testing.assert_allclose(value, truth, rtol=1e-4, atol=2e-5)
-
-    def test_passing_detector_needs_a_complete_alternation(self):
-        from stride_reader import alternating
-
-        ticks = list(range(1, 13))
-        rows = {f: drawing(sketch(), 16 / 9, "right", str(f)) for f in ticks}
-        self.assertFalse(alternating(rows, ticks, 16 / 9))
-        for f, v in rows.items():
-            v["angle"] = (90, 0)
-            step = 0.14 * np.cos(2 * np.pi * (f - 1) / 12)
-            for sign, side in ((1, "left"), (-1, "right")):
-                v["uv"][side + "_ankle"] = np.array([0.5 + sign * step, 0.90])
-        self.assertTrue(alternating(rows, ticks, 16 / 9))
-        self.assertFalse(alternating(rows, ticks[:-1], 16 / 9))
-        rows[6]["turn"] = True
-        self.assertFalse(alternating(rows, ticks, 16 / 9))
-
     def test_alternate_support_or_skip(self):
         from walk_fit import choose
 
@@ -1008,14 +978,6 @@ class ReferenceTests(unittest.TestCase):
                 for uv in d["uv"].values():
                     uv[1] = 0.46 + (uv[1] - 0.46) * 1.12
         self.assertEqual(reframes(rows, [1], 16 / 9), [8])
-
-    def test_blank_frame_abstention(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            f = Path(tmp) / "empty.png"
-            net = load()
-            for value in (0, 128, 255):
-                cv2.imwrite(str(f), np.full((240, 320, 3), value, np.uint8))
-                self.assertIsNone(observe(net, f, [0, 0, 1, 1], "auto")[0])
 
     def test_evaluated_tip_offsets_skip_cuts(self):
         info = dict(
@@ -1120,18 +1082,58 @@ class ReferenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Two entries"):
                 read(file)
 
+    def test_default_detection_uses_a_human_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            guide(src)
+            opts = options(src)
+            paths = {f: src / "ref" / f"{f:04}.jpg" for f in range(1, 9)}
+            expected = drawing(sketch(), 16 / 9, "front", "test")
+
+            def detect_people(model, images, order, *args, **kwargs):
+                self.assertEqual(model, "example.onnx")
+                self.assertEqual(order, list(paths))
+                return {f: (expected.copy(), None) for f in order}
+
+            with (
+                patch.dict("os.environ", {"R6_HUMAN_MODEL": "example.onnx"}),
+                patch("human_pose.read_people", side_effect=detect_people) as reader,
+            ):
+                rows = observations(candidate.study(src, opts), paths, {}, opts)[0]
+            self.assertEqual(set(rows), set(paths))
+            reader.assert_called_once()
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                options(src, "--detector", "r6")
+
     def test_pinned_frames_and_manual_priority_in_assist(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             file = guide(src)
-            opts = options(src, "--marks", file, "--detector", "r6", "--assist", "--every", "6")
+            opts = options(
+                src,
+                "--marks",
+                file,
+                "--detector",
+                "human",
+                "--human-model",
+                "local.onnx",
+                "--assist",
+                "--every",
+                "6",
+            )
             expected = drawing(sketch(), 16 / 9, "front", "test")
             paths = {f: src / "ref" / f"{f:04}.jpg" for f in range(1, 9)}
             targets = read(file) | {"pins": [4], "cuts": [6]}
-            with patch("screen_pose.observe", return_value=(expected, None)) as observe_mock:
+
+            def read_people(model, images, order, *args, **kwargs):
+                self.assertEqual(model, "local.onnx")
+                self.assertEqual(order, [4, 5, 6, 7])
+                return {f: (expected.copy(), None) for f in order}
+
+            with patch("human_pose.read_people", side_effect=read_people) as reader:
                 rows = observations(candidate.study(src, opts), paths, targets, opts)[0]
             self.assertEqual(set(rows), {1, 4, 5, 6, 7, 8})
-            self.assertEqual(observe_mock.call_count, 4)
+            reader.assert_called_once()
             np.testing.assert_allclose(rows[8]["uv"]["right_wrist"], [0.26, 0.4])
 
     def test_individual_landmarks_after_lens_correction(self):

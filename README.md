@@ -2,14 +2,14 @@
 
 A local animation toolkit and [agent skill](SKILL.md) for Roblox R6. Start with a prompt, video, storyboard, articulated BVH or existing performance. Get editable poses, a camera, comparison sheets and a checked game export. The six blocks stay rigid.
 
-The included R6 landmark models run on CPU through OpenCV. Their training used procedurally projected boxes. The optional temporal models use [sports joint tracks and original procedural motion](references/human-benchmark.md). Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
+Use human footage and drawn references you have permission to adapt. For R6 performances, start with original poses, a storyboard, or world transforms from your own rig. This public toolkit has no automatic R6 video reader. The optional temporal models use [sports joint tracks and original procedural motion](references/human-benchmark.md). Inference, pose solving and review work locally. No API key, cloud inference or bundled game assets are required.
 
 ## Try it
 
 Use Python 3.10 or newer. These commands use a POSIX shell. On Windows use `.venv\Scripts\python.exe` in place of `python` after creating the virtual environment.
 
 ```sh
-git clone https://github.com/Temicide/r6-cinematic.git
+git clone --depth 1 --single-branch --no-tags https://github.com/Temicide/r6-cinematic.git
 cd r6-cinematic
 python3 -m venv .venv
 . .venv/bin/activate
@@ -18,7 +18,7 @@ python scripts/r6.py doctor
 python tests/benchmark.py greeting stop groove
 ```
 
-The benchmark draws three original examples in temporary folders, recovers their movements from the pictures and compares the final posed blocks with the original endpoints. It needs neither Blender nor Roblox Studio.
+The benchmark turns three original motion plans into world transforms, rebuilds them as editable keys and compares the played endpoints with the originals. It runs without Blender or Studio.
 
 For a first export, use one of the [nine example plans](examples/). Install FFmpeg and ffprobe for video input and playblasts.
 
@@ -42,13 +42,13 @@ The review puts the moving skeleton beside the six blocks played in Blender. Che
 
 ## From a clip to an editable take
 
-Use local media you have permission to use. Decide the beats first. The example is for a front-facing character who keeps both feet planted. Supply your own reference and your own confirmation. An agent should use the user's actual reply.
+Use local media you have permission to use. Decide the beats first. Install a [local human reader](references/blocking.md#optional-human-detector) first or use Vision on a supported Mac. The example is for a front-facing person who keeps both feet planted. Supply your own reference and your own confirmation. An agent should use the user's actual reply.
 
 ```sh
 python scripts/r6.py study work/hello --clip ./hello.mp4 --name Hello \
   --story-text "Plant both feet, turn toward the viewer, wave the right arm and lower it." \
   --agree "I confirm this right-handed wave." \
-  --view front --support stand --detector r6 --fast
+  --view front --support stand --detector human --fast
 ```
 
 The `--fast` flag runs ingest, blocking, diagnostics and export in one invocation. For a configured Blender installation use `--build` to include the editable scene or `--render` to also render a clean movie. With an existing confirmed `STORY.md`, omit the two story arguments. Use `--delegated` only for explicit delegation. Use `study` alone to prepare a reference before making those decisions.
@@ -65,7 +65,6 @@ Inspect the source and played pictures together. A clean geometry check cannot s
 
 ## What it can see
 
-- **R6 video** works best on one well-framed character with distinct blocks. A second local model and a sequence of alternate crops help when sleeves or hair hide a joint. Use `--box` for an actor region, `--view` for a known side, and `--travel` only for a locked camera with lateral movement.
 - **Footwork** can recover alternating side-view steps, a braced lunge, heel-to-toe pivots and an estimated root path under a tracking camera. Check the [floor prints](references/blocking.md#check-motion-against-a-fixed-floor) separately from the lens. A game controller still has to supply the corresponding travel.
 - **Timing** preserves repeated drawings in full-rate video, including mixed holds and smooth moves. Check the last drawing and its release in `observations/points.json`. Use [explicit holds](references/blocking.md#preserve-the-source-rhythm) when the camera moves.
 - **Human and drawn references** can use [local RTMW-x and person recovery](references/blocking.md#optional-human-detector), Apple Vision, MediaPipe or measured points. Review who is being followed through every crossing. Stills need authored timing.
@@ -116,12 +115,13 @@ Rigs, games and source footage are separate from this project. The default relea
 ```sh
 python scripts/r6.py test
 python scripts/r6.py test --blender
+python tests/release_checks.py
 python tests/benchmark.py greeting stop groove walk dash point trick flip
 python tests/view_sweep.py --out views.json
 ```
 
-The Blender tests require the stock master. See the [benchmark and limits](references/benchmark.md), [training code](training/README.md), [motion format](references/motion.md), [posing](references/decisions.md), [timing](references/timing.md) and [camera](references/camera.md) guides.
+The Blender tests require the stock master. See the [benchmark and limits](references/benchmark.md), [motion format](references/motion.md), [posing](references/decisions.md), [timing](references/timing.md) and [camera](references/camera.md) guides.
 
 For a bug report, include a minimal original example, the command, the first incorrect frame and what should have happened. For changes to the solver, include a regression test and compare both motion quality and coverage. Keep private media, credentials and third-party rigs outside pull requests.
 
-[MIT license](LICENSE) for the code, examples and included inference weights. The [pass labels](references/human-benchmark.md) retain CC BY 4.0. Third-party tools and materials retain their own terms. This project is independent of Roblox.
+[MIT license](LICENSE) for the code, examples and the included M11 human retargeting and M12 motion repair weights. The [pass labels](references/human-benchmark.md) retain CC BY 4.0. Third-party tools and materials retain their own terms. This project is independent of Roblox.

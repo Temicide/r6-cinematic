@@ -183,7 +183,7 @@ def observations(plan, paths, marks, opts):
     if manual and not opts.assist and (opts.detector != "auto" or opts.every != 1):
         raise ValueError("Use --assist for detection alongside measured frames")
     explicit_human = getattr(opts, "human_model", None)
-    if explicit_human and (opts.detector == "r6" or (manual and not opts.assist)):
+    if explicit_human and manual and not opts.assist:
         raise ValueError(
             "Use --human-model for human detection, with --assist if also providing marks"
         )
@@ -213,55 +213,27 @@ def observations(plan, paths, marks, opts):
         todo -= set(traced)
     if todo:
         order = sorted(todo)
-        if not explicit_human and opts.detector in ("auto", "r6"):
-            from screen_pose import load, observe_shot, quality
+        model = explicit_human or os.environ.get("R6_HUMAN_MODEL")
+        if not model:
+            from install_rtmw import available
 
-            nets = {"r6": load()}
-            for a, b in zip(cuts, [*cuts[1:], n + 1]):
-                part = [f for f in order if a <= f < b]
-                if not part:
-                    continue
-                guessed, errors = observe_shot(
-                    nets, paths, part, box, camera(a), plan["fps"], ratios[part[0]]
-                )
-                if opts.detector == "r6" or (
-                    len(guessed) >= 0.65 * len(part) and quality(guessed, len(guessed)) >= -1.85
-                ):
-                    rows.update(guessed)
-                    rejected.update(errors)
-                    for f in guessed:
-                        rejected.pop(f, None)
-                    todo.difference_update(part)
-        if todo and opts.detector != "r6":
-            order = sorted(todo)
-            model = explicit_human or os.environ.get("R6_HUMAN_MODEL")
-            if not model:
-                from install_rtmw import available
+            model = available()
+        if model and model != "vision":
+            from human_pose import read_people
 
-                model = available()
-            if model and model != "vision":
-                from human_pose import read_people
-
-                responses = read_people(model, paths, order, camera, box, cuts)
+            responses = read_people(model, paths, order, camera, box, cuts)
+        else:
+            responses = {}
+            found = capture([paths[f] for f in order])
+            for f, data in zip(order, found):
+                data["frame"] = f
+                responses[f] = detect(data, ratios[f], camera(f), box)
+        for f, (q, reason) in responses.items():
+            if q is None:
+                rejected[f] = reason
             else:
-                responses = {}
-                try:
-                    found = capture([paths[f] for f in order])
-                except ValueError as exc:
-                    if opts.detector == "human":
-                        raise
-                    for f in order:
-                        rejected[f] = str(exc)
-                    found = []
-                for f, data in zip(order, found):
-                    data["frame"] = f
-                    responses[f] = detect(data, ratios[f], camera(f), box)
-            for f, (q, reason) in responses.items():
-                if q is None:
-                    rejected[f] = reason
-                else:
-                    rows[f] = q
-                    rejected.pop(f, None)
+                rows[f] = q
+                rejected.pop(f, None)
     if plan["clip"] and not manual and "cuts" not in marks and ratios:
         from landmarks import reframes
 
@@ -380,7 +352,7 @@ def solve(opts):
     plan = candidate.study(src, opts)
     n = plan["frames"]
     if getattr(opts, "retarget", "solver") == "m11":
-        if opts.recording or opts.detector == "r6" or not plan["clip"]:
+        if opts.recording or not plan["clip"]:
             raise ValueError("M11 expects 2D human motion from video")
         from motion_prior import Motion
 

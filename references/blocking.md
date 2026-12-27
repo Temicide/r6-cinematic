@@ -5,15 +5,15 @@ Read the agreed story. Watch the complete action before accepting a solve. Write
 ## Choose the strongest evidence
 
 1. **Matching measured recording.** If the source performance is yours and comes with the corresponding six-block transform stream, pass `--recording path/to/filmed.json --source-role A --from-frame 268`. Frame 268 becomes delivery frame 1. The file needs `first`, `last`, `fps`, `wide`, `cuts`, `cam` and `roles`. Each camera sample is a position, nine row-major orientation values and twice the tangent of half the vertical field of view. Each block supplies `at` and `turn` arrays in stage space, Z up. This route reads numbers only. Check source and delivery alignment. It carries the actor and lens. Author the prop, contact, sound and event tracks separately.
-2. **One R6 performer.** Start with `--detector r6`. The local estimator reads a colour-coded rig most reliably. Use `--view front`, `back`, `left` or `right` when you know where the camera is. Right means looking at the actor's right side. For a crowd, specify `--box .25,.03,.83,.96` in left, top, right, bottom fractions. Keep the acting hand inside. Review the entire shot for identity swaps.
+2. **Original R6 movement.** Start with a story, a local motion plan or an authorized recording of transforms. Use the pose and timing tools for a new performance. The public toolkit has no automatic R6 video reader.
 3. **Human movement study.** Use `--detector human` for a single visible performer. Prefer the local RTMW-x reader for human and drawn volleyball studies. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. With a local MediaPipe bundle you can work across platforms.
 4. **Drawings, difficult views and mixed shots.** Mark the clearest extremes and breakdowns yourself. A still describes a pose. Give the action its missing approach, follow-through and recovery. For several stills provide a timing map. For an original performance use the story, an appropriate motion example and authored keys.
 
-Auto detection chooses one estimator within each shot. A human or a stylised figure can confuse an R6 detector. Examine the numbered pages before using a result. Use all frames for contact, cuts, fast motion and short holds. `--every 3` is for a first look at long footage.
+For a video, auto detection uses the human reader. Examine the numbered pages before using a result. Use all frames for contact, cuts, fast motion and short holds. `--every 3` is for a first look at long footage.
 
 ### Read hard shots
 
-If the first R6 pass is weak, the solver compares a second network trained on synthetic sleeves, shoes and hair. It chooses a model for the shot and tries rotated and shifted crops. A sequence fit favours continuous movement of the entire figure. Review the selected quadrant, shoulder attachment and each crossing, especially where clothing hides a joint.
+Choose `--view front`, `back`, `left` or `right` when the opening camera side is clear. Right means looking at the actor's right side. Check the shoulder attachment and each crossing, especially where clothing hides a joint.
 
 In `observations/points.json`, `detector` names the reader, `hint` gives the quadrant tried, `roll` is a crop rotation, and `bank` is the camera roll in degrees. Inspect `reassigned` for a change of side made by the trajectory check. Low-confidence directions under `inferred` can help continue an arc through an occlusion. They are never counted as measured endpoints or proof of a contact. A pose that looks convincing can still have the wrong free hand.
 
@@ -44,7 +44,7 @@ An explicit `--human-model` takes precedence over `R6_HUMAN_MODEL`, the verified
 
 ## Check motion against a fixed floor
 
-When the two feet visibly trade places twice, the stock reader can test a second model trained on passing poses. Look for `detector: stride` in the observation log. It compares five crops per model, combines the two ankle readings by heat map spread, and uses the steadier shot direction. The hands keep their measured identities across the chest. A steep orbit, missing frame or ambiguous side can leave the original reading in place. On a three-quarter walk, the solver can extend the far print through a brief overlap if the visible steps agree on speed. Verify both ends against a fixed floor grid. Extra planted frames can delay the release.
+On a three-quarter walk, the solver can extend the far print through a brief overlap if the visible steps agree on speed. Verify both ends against a fixed floor grid. Extra planted frames can delay the release.
 
 For walking and running, use every frame. Auto support looks for alternating, low, sustained sweeps of the legs across the hip. On a clear side view it can estimate ground prints and the hip path. A rolling leg loads the rear edge, passes through a flat sole, then pushes off the front edge. Watch the free leg for a premature landing. Check the entire move with a locked grid too.
 

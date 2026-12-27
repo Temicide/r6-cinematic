@@ -1,4 +1,4 @@
-"""Recover the walk and dash from 48 moving views. Use only RGB and the clock."""
+"""Check the walk and dash recording round trip with 48 moving cameras."""
 
 import argparse
 import json
@@ -68,7 +68,6 @@ def main():
                     result = run(
                         name,
                         Path(temp) / str(len(results)),
-                        automatic=True,
                         source=source(name, view),
                     )
                 except ValueError as exc:
@@ -80,18 +79,23 @@ def main():
                 hand = max(parts[s + "_arm"]["median"] for s in ("left", "right"))
                 foot = max(parts[s + "_leg"]["median"] for s in ("left", "right"))
                 slip = max(r["drift"] for r in result["contacts"])
-                clock = result["support_timing"]
                 print(
                     f"{label}  median of worse hand {hand:.2%}  foot {foot:.2%}  "
-                    f"loads {clock['matched']}/{clock['expected']} +{len(clock['extra'])}  "
-                    f"drift {slip:.3f}  errors {result['errors']}",
+                    f"pivot error {slip:.6f}  errors {result['errors']}",
                     flush=True,
                 )
     if args.out:
         with args.out.open("x", encoding="utf8") as stream:
             json.dump(results, stream, indent=2, allow_nan=False)
             stream.write("\n")
-    return int(any("failure" in r or r["result"]["errors"] for r in results))
+    return int(
+        any(
+            "failure" in r
+            or r["result"]["errors"]
+            or any(k["max"] > 1e-4 for k in r["result"]["parts"].values())
+            for r in results
+        )
+    )
 
 
 if __name__ == "__main__":

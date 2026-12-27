@@ -1,6 +1,6 @@
 ---
 name: r6-cinematic
-description: Create, retarget, repair or review Roblox R6 animation from a prompt, video, images, storyboard, humanoid BVH mocap or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, acting, locomotion, combat, dance, object interaction, sports, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
+description: Create, retarget, repair or review Roblox R6 animation from a prompt, human video, drawings, storyboard, humanoid BVH mocap or Blender file. Use for one-shot reference animation, markerless blocking, any six-part character performance, gameplay clip, loop, emote, acting, locomotion, combat, dance, object interaction, sports, cutscene, camera choreography, timing on ones, twos and threes, Blender to Roblox export or Studio playback. Agree the story, then complete reference-to-game production with internal revisions.
 ---
 
 # R6 Cinematic
@@ -27,7 +27,9 @@ Find the reference, actual rig, relevant game controller and any existing animat
 - `scene` for a staged performance with a directed camera, props and a return to play.
 - `both` for a scene plus reusable in-place tracks. Use this when the destination is unspecified.
 
-For an unposed video or storyboard, read [reference blocking](references/blocking.md) and use the measured path first. Set `R` to this skill's `scripts/r6.py`. From a fresh study containing the agreed `STORY.md` run the following.
+This public version supports human and drawn references, authored animation and measured transform recordings. It has no R6 video reader. Do not look for extra R6 weights or merge older asset folders.
+
+For human video, anime or a storyboard, read [reference blocking](references/blocking.md) and use the measured path first. Set `R` to this skill's `scripts/r6.py`. From a fresh study containing the agreed `STORY.md` run the following.
 
 ```sh
 R="$HOME/.agents/skills/r6-cinematic/scripts/r6.py"
@@ -47,7 +49,7 @@ For a new folder, include `--story-text "$BEATS" --delegated "$REPLY"` with the 
 
 **Watch the retargeted take.** For live action and drawn people, run `--detector human --build` with the local whole-body reader when available. Use one consistent region per performance. Inspect [the playback comparison](references/refinement.md) and play the original alongside the kept take. Check the tracking first. When the wrong athlete takes over or the take misses a jump, correct the observations and block again. When a single channel is wrong, pin the good poses and repair that interval only. Verify the release, the landing and the return to balance in Blender and Studio. A lower tracking error alone cannot approve a take.
 
-**Check the floor separately from the camera.** At full rate the reference solver can infer a rolling print and root travel from alternating side-view strides. When the reader reports `stride`, check the passing wrist and far shoe against the original. Arms can lead on the same side as the step. For a lunge, check the continuous rear print and both releases of the stepping foot. Read `plants` in `observations/report.json`. Step through heel strike, passing pose and push-off with a fixed grid. Inspect the leg behind the body. A good camera match can hide a sliding sole. Use `--support free` to disable inferred support, or supply the measured footwork. Check the held drawing and its release against `holds` in `observations/points.json`.
+**Check the floor separately from the camera.** At full rate the reference solver can infer a rolling print and root travel from alternating side-view strides. Check the passing wrist and far shoe against the original. Arms can lead on the same side as the step. For a lunge, check the continuous rear print and both releases of the stepping foot. Read `plants` in `observations/report.json`. Step through heel strike, passing pose and push-off with a fixed grid. Inspect the leg behind the body. A good camera match can hide a sliding sole. Use `--support free` to disable inferred support, or supply the measured footwork. Check the held drawing and its release against `holds` in `observations/points.json`.
 
 **Keep going after the first solve.** Inspect the numbered observations and comparison overlays against the source frames. Repair actor swaps, missing contact frames or an ambiguous view with a few measured landmarks and rerun `block` from the original study into a fresh `--out`. When the observations are sound, correct the motion, weights and camera in the candidate. Read the measured errors and verify the played pictures before accepting a revision.
 

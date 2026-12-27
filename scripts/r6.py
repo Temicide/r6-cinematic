@@ -70,10 +70,12 @@ def doctor():
         print(subprocess.check_output([b, "--version"], text=True).splitlines()[0], b)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(exc)
-    from screen_pose import load, MODEL
+    from install_rtmw import available
 
-    load()
-    print("Local R6 detector", MODEL)
+    print(
+        "Human motion reader",
+        available() or "Use a local human model, macOS Vision or measured marks",
+    )
     from native import template
 
     try:

@@ -1,7 +1,7 @@
-"""Hold out a performance, recover it from RGB and compare the played endpoints.
+"""Compare recorded world transforms with the editable take played after round trip.
 
-No annotated images, pose values, marker frames, 3D transforms or motion keys are
-passed to the detector. The shot clock is known. Uses isolated temporary folders.
+The example itself supplies the trajectories and lens. This measures the recording
+importer, timing and solver independently of any image detector.
 """
 
 # ruff: noqa: E402
@@ -27,16 +27,7 @@ from space import project
 import story
 from take import Take, load, write
 
-CASES = {
-    "greeting": ["--view", "front", "--support", "stand"],
-    "stop": ["--view", "right", "--travel"],
-    "groove": ["--view", "front"],
-    "walk": [],
-    "dash": [],
-    "point": [],
-    "trick": [],
-    "flip": [],
-}
+CASES = ("greeting", "stop", "groove", "walk", "dash", "point", "trick", "flip")
 PARTS = ("right_arm", "left_arm", "right_leg", "left_leg", "torso", "head")
 
 
@@ -93,19 +84,19 @@ def positions(t, part):
 
 
 def supports(source, actual):
-    """Reveal the original load windows only AFTER solving, even for a missed contact.
+    """Measure drift on the originally authored support intervals.
 
-    Measure the footprint under the played block. Changing from the back to
-    the front edge during roll should not count as a full stud of sliding.
+    Compare the same local sole corner with the authored one. Remove the common origin.
     Each stage uses local +Y forward and its ground plane at Z = 0.
     """
-    from space import inverse, point, sole
+    from space import point, sole
 
     rig = next(iter(source.actors.values()))
     if rig.stride is None:
         return []
     role = next(iter(actual.actors))
-    local = inverse(actual.actors[role].stage)
+    reference = next(iter(source.poses.values()))
+    shift = actual.poses[role][0]["torso"][:3, 3] - reference[0]["torso"][:3, 3]
     spans = []
     stride = rig.stride
     for leg in ("right_leg", "left_leg"):
@@ -124,44 +115,59 @@ def supports(source, actual):
     for leg, first, last in spans:
         prints = []
         ground = []
-        for row in actual.poses[role][first - 1 : last]:
-            block = local @ row[leg]
-            edge = 0.5 if block[2, 1] < 0 else -0.5
-            prints.append(point(block, (0, edge, -1)) - [0, edge, 0])
-            ground.append(abs(sole(block)))
-        travel = np.ptp(prints, axis=0)
+        for i in range(first - 1, last):
+            expected, block = reference[i][leg], actual.poses[role][i][leg]
+            pivot = tuple(0.5 if x < 0 else -0.5 for x in expected[2, :2]) + (-1,)
+            prints.append(point(block, pivot) - point(expected, pivot) - shift)
+            ground.append(abs(sole(block) - sole(expected) - shift[2]))
+        travel = np.max(np.linalg.norm(prints, axis=1))
         loads.append(
             dict(
                 part=leg,
                 first=first,
                 last=last,
-                drift=float(np.linalg.norm(travel)),
+                drift=float(travel),
                 floor=float(max(ground)),
             )
         )
     return loads
 
 
-def contact_timing(windows, actual):
-    """Count the ticks spent on the wrong side of a planted-to-free transition."""
-    if not windows:
-        return None
-    source = {(v["part"], f) for v in windows for f in range(v["first"], v["last"] + 1)}
-    actor = next(iter(actual.actors.values()))
-    inferred = {(leg, f) for leg, a, b, _, _ in actor.plants for f in range(a, b + 1)}
-    inferred.update((leg, f) for leg in actor.fixed for f in range(1, actual.n + 1))
-    return dict(
-        expected=len(source),
-        matched=len(source & inferred),
-        missed=sorted(source - inferred),
-        extra=sorted(inferred - source),
+def transforms(src, folder):
+    """Save the original six rigid matrices and camera in Z-up recording coordinates."""
+    import math
+
+    actor = next(iter(src.poses.values()))
+    blocks = {
+        key: dict(
+            at=[row[key][:3, 3].tolist() for row in actor],
+            turn=[row[key][:3, :3].flatten().tolist() for row in actor],
+        )
+        for key in PARTS
+    }
+    cam = [
+        [*m[:3, 3].tolist(), *m[:3, :3].flatten().tolist(), 2 * math.tan(math.radians(angle) / 2)]
+        for m, angle in src.camera
+    ]
+    path = folder / "samples.json"
+    write(
+        path,
+        dict(
+            first=1,
+            last=src.n,
+            fps=src.fps,
+            wide=src.aspect,
+            cuts=sorted(src.cuts),
+            cam=cam,
+            roles={"Lead": blocks},
+        ),
     )
+    return path
 
 
-def run(name, folder, automatic=False, source=None):
+def run(name, folder, source=None):
     src = input_frames(folder, name, source)
-    flags = [] if automatic else CASES[name]
-    opts = parser().parse_args(["block", str(folder), "--detector", "r6", *flags])
+    opts = parser().parse_args(["block", str(folder), "--recording", str(transforms(src, folder))])
     with redirect_stdout(io.StringIO()):
         solve(opts)
     dst = folder / "blocked"
@@ -190,9 +196,8 @@ def run(name, folder, automatic=False, source=None):
     return dict(
         frames=src.n,
         observations=len(observed["frames"]),
-        flags=flags,
+        source="world transforms",
         contacts=contacts,
-        support_timing=contact_timing(contacts, actual),
         parts=stats,
         errors=qa["errors"],
         warnings=qa["warnings"],
@@ -207,23 +212,20 @@ def main():
         metavar="EXAMPLE",
         help="Default: greeting, stop, groove. Other single actors: walk, dash, point, trick, flip",
     )
-    p.add_argument(
-        "--automatic", action="store_true", help="Remove the camera-side, travel and support hints"
-    )
     p.add_argument("--out", type=Path, help="New JSON report outside the temporary test folders")
     args = p.parse_args()
     selected = args.cases or ["greeting", "stop", "groove"]
-    if set(selected) - CASES.keys():
+    if set(selected) - set(CASES):
         p.error("Choose from " + ", ".join(CASES))
     results = {}
-    print("Picture heights as percentages. All frames, including occluded joints.")
+    print("Measured recording round trip. Endpoint errors in picture heights over all frames.")
     print(
         "Example    observed  median R hand  L hand  R foot  L foot   torso    head  errors  looks"
     )
     with TemporaryDirectory(prefix="r6-bench-") as temp:
         for i, name in enumerate(selected):
             try:
-                r = run(name, Path(temp) / str(i), args.automatic)
+                r = run(name, Path(temp) / str(i))
             except ValueError as exc:
                 print(name, "unresolved:", exc)
                 results[name] = {"failure": str(exc)}
@@ -242,17 +244,20 @@ def main():
             drift = max(row["drift"] for row in contacts)
             floor = max(row["floor"] for row in contacts)
             print(
-                f"{name:<10}  {len(contacts)} source supports, max pivot drift {drift:.5f}, sole height error {floor:.5f} studs"
-            )
-            clock = r["support_timing"]
-            print(
-                f"            {clock['matched']}/{clock['expected']} loaded ticks, {len(clock['extra'])} extra ticks"
+                f"{name:<10}  {len(contacts)} source supports, max pivot difference {drift:.5f}, sole height error {floor:.5f} studs"
             )
     if args.out:
         with args.out.open("x", encoding="utf8") as out:
             json.dump(results, out, indent=2, allow_nan=False)
             out.write("\n")
-    return 1 if any("failure" in r or r["errors"] for r in results.values()) else 0
+    return (
+        1
+        if any(
+            "failure" in r or r["errors"] or any(part["max"] > 1e-4 for part in r["parts"].values())
+            for r in results.values()
+        )
+        else 0
+    )
 
 
 if __name__ == "__main__":

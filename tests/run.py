@@ -1527,6 +1527,18 @@ assert s.camera.get('r6_shot')==1
                 data["clip"].update(frames=f - 1, end=(f - 1) / data["fps"])
                 data["cuts"] = []
             write(src / name, data)
+        from reference_checks import sketch
+
+        cues = {}
+        first = 1
+        for index, n in sheet:
+            row = sketch()
+            row["right_arm"][1][0] -= index * 0.006
+            row["right_arm"][1][1] -= index * 0.005
+            cues[str(first)] = row
+            first += n
+        path = src / "drawings.json"
+        write(path, {"frames": cues, "holds": holds})
         invoke(
             self.work,
             "block",
@@ -1535,6 +1547,8 @@ assert s.camera.get('r6_shot')==1
             "front",
             "--support",
             "stand",
+            "--marks",
+            path,
             "--build" if BLENDER else "--fast",
         )
         work = src / "blocked"
@@ -1556,139 +1570,19 @@ assert s.camera.get('r6_shot')==1
             self.assertEqual(stats["betweenPoseChecks"], 17 * 18)
             self.assertLess(stats["maxBetweenDifference"], 0.0001)
 
-    def test_correct_a_single_visible_landmark(self):
-        from benchmark import input_frames
-
-        folder = self.work / "patch-source"
-        input_frames(folder, "greeting")
-        # F2 lies between sparse samples. Force a pin inside an otherwise
-        # identical exposure. Retain the untouched actor and the original image.
-        for f in (2, 3):
-            shutil.copyfile(folder / "ref/0001.jpg", folder / f"ref/{f:04d}.jpg")
-        change = self.work / "selected.json"
-        change.write_text(json.dumps({"fixes": {"2": {"right_wrist": [0.39, 0.59]}}}))
-        base = ("block", folder, "--view", "front", "--detector", "r6", "--marks", change)
-        invoke(self.work, *base, "--every", "6")
-        evidence = load(folder / "blocked/observations/points.json")
-        row = evidence["frames"]["2"]
-        self.assertEqual(row["uv"]["right_wrist"], [0.39, 0.59])
-        self.assertIn("left_wrist", row["uv"])
-        self.assertNotEqual(row["corrected"]["right_wrist"], [0.39, 0.59])
-        self.assertEqual(row["method"], "r6")
-        self.assertIn(2, evidence["pins"])
-        other = self.work / "full"
-        invoke(self.work, *base, "--out", other)
-        holds = load(other / "observations/points.json")["holds"]
-        self.assertIn([2, 3], holds)
-        self.assertNotIn([1, 3], holds)
-        self.assertIn("2", load(other / "motion.json")["actors"]["Lead"]["keys"])
-        change.write_text(json.dumps({"fixes": {"2": {"right_ankle": [0.45, 0.82]}}}))
-        invoke(
-            self.work,
-            *base,
-            "--support",
-            "stand",
-            "--out",
-            self.work / "conflict",
-            fail="would erase",
-        )
-        self.assertFalse((self.work / "conflict").exists())
-
-    def test_support_from_pixels(self):
-        from benchmark import run
-
-        for name in ("walk", "stop", "dash", "point"):
-            folder = self.work / name
-            result = run(name, folder, automatic=True)
-            self.assertEqual(result["errors"], 0)
-            self.assertGreaterEqual(len(result["contacts"]), 2)
-            timing = result["support_timing"]
-            self.assertLessEqual(len(timing["extra"]), 2, timing)
-            self.assertLessEqual(len(timing["missed"]), 1, timing)
-            if name == "point":
-                self.assertFalse(timing["extra"])
-                self.assertFalse(timing["missed"])
-            for load_window in result["contacts"]:
-                self.assertLess(load_window["drift"], 0.018, load_window)
-                self.assertLess(load_window["floor"], 0.005, load_window)
-            for k in ("left_leg", "right_leg"):
-                self.assertLess(result["parts"][k]["max"], 0.10)
-            motion = load(folder / "blocked/motion.json")
-            lead = motion["actors"]["Lead"]
-            self.assertTrue(any(r.get("roll") for r in lead["plants"]))
-            take = Take(motion)
-            checked = stage(folder / "export", take, record(take))
-            self.assertLess(checked["Lead"]["supportBetweenKeys"], 0.018)
-            part = lead["plants"][0]
-            take.poses["Lead"][part["from"] - 1][part["part"]][1, 3] += 0.1
-            self.assertIn("roll", issues(take))
-            if name == "walk":
-                self.assertTrue(motion["shots"][0]["linear"])
-                self.assertIn("travel", lead["linear"])
-                self.assertLess(result["parts"]["torso"]["max"], 0.04)
-
-    def test_tracking_shot_stops_at_a_cut(self):
-        from benchmark import input_frames
-
-        src = self.work / "two"
-        walk = input_frames(src, "walk")
-        extra = self.work / "next"
-        run = input_frames(extra, "dash")
-        for i in range(1, run.n + 1):
-            shutil.copyfile(extra / "ref" / f"{i:04d}.jpg", src / "ref" / f"{i + walk.n:04d}.jpg")
-        n = walk.n + run.n
-        for name in ("study.json", "motion.json"):
-            data = load(src / name)
-            data["frames"] = n
-            if name == "study.json":
-                data["cuts"] = [walk.n + 1]
-                data["clip"].update(frames=n, end=n / data["fps"])
-            write(src / name, data)
-        invoke(self.work, "block", src, "--detector", "r6")
-        take = Take(load(src / "blocked/motion.json"))
-        role = take.actors["Lead"]
-        y = [role.channels(f)["travel"][1] for f in range(1, n + 1)]
-        self.assertAlmostEqual(y[walk.n - 1], y[walk.n])
-        self.assertGreater(y[walk.n - 1] - y[0], 2.0)
-        self.assertGreater(y[-1] - y[walk.n], 4.0)
-        self.assertTrue(all(b <= walk.n or a > walk.n for _, a, b, _, _ in role.plants))
-        invoke(self.work, "block", src, "--support", "free", "--out", self.work / "unlocked")
-        free = Take(load(self.work / "unlocked/motion.json")).actors["Lead"]
-        self.assertFalse(free.plants)
-        self.assertNotIn("travel", free.curves)
-
-    def test_recover_wave_and_inversion_from_rgb(self):
-        from benchmark import run
-
-        for name in ("greeting", "flip"):
-            case = self.work / name
-            result = run(name, case)
-            self.assertEqual(result["observations"], result["frames"])
-            self.assertEqual(result["errors"], 0)
-            self.assertLess(result["parts"]["right_arm"]["max"], 0.09)
-            if name == "greeting":
-                self.assertLess(result["parts"]["right_arm"]["median"], 0.025)
-                self.assertLess(result["parts"]["left_arm"]["max"], 0.06)
-                continue
-            for part in ("head", "right_leg", "left_leg"):
-                self.assertLess(result["parts"][part]["max"], 0.095)
-            take = Take(load(case / "blocked/motion.json"))
-            actor = take.actors["Lead"]
-            self.assertEqual(len(actor.flights), 1)
-            a, b, height = actor.flights[0]
-            self.assertLessEqual(abs(a - 15), 1)
-            self.assertLessEqual(abs(b - 35), 1)
-            self.assertGreater(height, 0)
-            self.assertGreater(actor.channels(b)["lean"] - actor.channels(a)["lean"], 315)
-            for start, stop in ((1, a), (b, 62)):
-                for part in ("right_leg", "left_leg"):
-                    blocks = [row[part] for row in take.poses["Lead"][start - 1 : stop]]
-                    for block in blocks:
-                        np.testing.assert_allclose(block, blocks[0], atol=1.0e-6)
-
     @unittest.skipUnless(MEDIA, "FFmpeg and ffprobe required")
+    def test_exact_recording_roundtrip(self):
+        from benchmark import run
+
+        for case in ("greeting", "flip", "dash"):
+            result = run(case, self.work / case)
+            self.assertEqual(result["errors"], 0)
+            self.assertEqual(result["observations"], result["frames"])
+            for part in result["parts"].values():
+                self.assertLess(part["max"], 1e-4)
+
     def test_one_command_clip_to_kit(self):
-        from benchmark import input_frames
+        from benchmark import input_frames, transforms
 
         root = self.work
         src = root / "fixture"
@@ -1725,10 +1619,8 @@ assert s.camera.get('r6_shot')==1
             "Stay planted and wave the right arm.",
             "--agree",
             "Test fixture only",
-            "--view",
-            "front",
-            "--support",
-            "stand",
+            "--recording",
+            str(transforms(known, src)),
             "--fast",
         )
         work = root / "raw/blocked"
@@ -1740,7 +1632,7 @@ assert s.camera.get('r6_shot')==1
         self.assertTrue((folder / "review/match-01.jpg").is_file())
         report = load(folder / "review/match.json")
         self.assertGreater(report["summary"]["right_wrist"]["compared"], 64)
-        self.assertLess(report["summary"]["right_wrist"]["p90"], 0.05)
+        self.assertLess(report["summary"]["right_wrist"]["p90"], 0.0001)
         file = work / "observations/points.json"
         file.write_text(file.read_text() + " ")
         with self.assertRaisesRegex(ValueError, "changed"):
