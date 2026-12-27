@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from timing import fields, integer, number
 from take import Take, name
 from reference_block import read, write, schedule, media
-from scene_sources import STATES, label, fraction, parse_marks, read_tracks
+from scene_sources import STATES, label, fraction, observations_by_role, read_tracks
 from scene_cues import blocking
 from scene_views import cameras, check
 import action_rules
@@ -48,7 +48,7 @@ def parse(data, plan, paths, panels):
     board = deepcopy(data)
     fields(
         board,
-        "actors props contacts events shots beats panels tracks marks checks visibility cut_note notes stage pins",
+        "actors props contacts events shots beats panels tracks marks occlusions checks visibility cut_note notes stage pins",
         "scene",
     )
     people = roles(board)
@@ -95,7 +95,7 @@ def parse(data, plan, paths, panels):
         shot["end"] = stop - 1
     if plan["clip"] and set(starts) != {1, *plan["cuts"]}:
         label(board.get("cut_note"), "Explain any change to the detected cuts in cut_note")
-    board["marks"] = parse_marks(board["marks"], shots, actors, props, n, paths)
+    board["marks"] = observations_by_role(board, shots, actors, props, n, paths)
     for beat in board["beats"]:
         fields(beat, "frame who what read focus target tolerance ball event", "beat")
         f = integer(beat.get("frame"), "beat frame", 1, n)
@@ -303,7 +303,21 @@ def solve(opts, src, dest, adapter):
         notes = []
         streams = read_tracks(board, paths, plan, opts, evidence, notes)
         movie, t, used = prepare_movie(plan, board, streams, notes, adapter.CLASSIC)
+        from trace_arm import adapt
+
+        attempts = []
+        if opts.refinement == "auto" and board["tracks"]:
+            movie, t, attempts = adapt(
+                movie, t, board, used, read(evidence / "points.json")["traces"]
+            )
         report = inspect(t, board)
+        if attempts:
+            report["arm_comparisons"] = attempts
+            for probe in attempts:
+                if probe["kept"]:
+                    notes.append(
+                        f"Check the relaxed arm against the camera for {probe['who']}.{probe['part']} F{probe['first']}–{probe['last']}. See the arm comparison in the report."
+                    )
         notes.extend(report["issues"])
         media(src, folder, plan, paths)
         (folder / story.FILE).write_bytes(original)

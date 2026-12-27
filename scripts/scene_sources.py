@@ -110,6 +110,54 @@ def parse_marks(data, shots, actors, props, n, paths):
     return data
 
 
+def observations_by_role(data, shots, actors, props, n, paths):
+    """Merge reviewed hidden intervals with sparse marks. Never relabel a visible point."""
+    from copy import deepcopy
+
+    rows = deepcopy(parse_marks(data.get("marks", []), shots, actors, props, n, paths))
+    intervals = data.get("occlusions", [])
+    if not isinstance(intervals, list):
+        raise ValueError("occlusions must be a list of hidden intervals")
+    if not intervals:
+        return rows
+    by_frame = {(m["who"], m["frame"]): m for m in rows}
+    for entry in intervals:
+        fields(entry, "who from to hidden read", "occlusion")
+        who = label(entry.get("who"), "occlusion who")
+        if who not in actors and who not in props:
+            raise ValueError(f"Unknown subject {who}")
+        if "from" not in entry or "to" not in entry:
+            raise ValueError("Give an inclusive occlusion range")
+        a, b = span(entry, n, "occlusion")
+        if not any(s["frame"] <= a <= b <= s["end"] for s in shots):
+            raise ValueError("Split a hidden interval at the cut and check the new angle")
+        if "read" in entry:
+            label(entry["read"], "occlusion read")
+        hidden = entry.get("hidden")
+        if (
+            not isinstance(hidden, list)
+            or not hidden
+            or not all(isinstance(k, str) for k in hidden)
+            or len(hidden) != len(set(hidden))
+        ):
+            raise ValueError("Name the distinct hidden points for this interval")
+        for f in range(a, b + 1):
+            if f not in paths:
+                raise ValueError(f"F{f} has no corresponding source drawing")
+            row = by_frame.setdefault((who, f), dict(frame=f, who=who))
+            if set(row.get("seen", {})) & set(hidden):
+                raise ValueError(f"Conflicting visibility for {who} at F{f}")
+            row["hidden"] = sorted(set(row.get("hidden", [])) | set(hidden))
+    return parse_marks(
+        sorted(by_frame.values(), key=lambda d: (d["frame"], d["who"])),
+        shots,
+        actors,
+        props,
+        n,
+        paths,
+    )
+
+
 def mask_observation(d, hidden):
     """Keep unsupported detector guesses out of both the trace and its temporal fit."""
     if "head" in hidden:
@@ -181,7 +229,7 @@ def moving_boxes(track, board, marks, paths, plan, a, b):
 
 def actor_window(track, board, marks, paths, plan, opts):
     """A crop has no authority over off-screen actions, ownership, camera or root travel."""
-    fields(track, "who from to via view box channels required seat follow", "trace")
+    fields(track, "who from to via view box channels required seat follow arm_fit", "trace")
     who = label(track.get("who"), "trace who")
     a, b = span(track, plan["frames"], "trace")
     if who not in board["actors"]:
@@ -219,6 +267,13 @@ def actor_window(track, board, marks, paths, plan, opts):
         track["channels"] = channels = [*channels, *derived]
     if via not in ("marks", "human"):
         raise ValueError("Use marks or human for the trace")
+    style = track.get("arm_fit", "auto")
+    if (
+        style not in ("auto", "solver")
+        or "arm_fit" in track
+        and (via != "human" or not set(channels) & {"right_arm", "left_arm"})
+    ):
+        raise ValueError("Use arm_fit auto or solver on a human arm trace")
     moving = track.get("follow", False)
     if type(moving) is not bool or moving and ("box" in track or via != "human"):
         raise ValueError(
@@ -277,6 +332,8 @@ def actor_window(track, board, marks, paths, plan, opts):
         "rejected": skipped,
         "channels": channels,
         "solver_offsets": derived,
+        "declared_hidden": {str(f): m["hidden"] for f, m in marked.items() if m.get("hidden")},
+        "arm_fit": style,
         "notes": [],
     }
     if moving:

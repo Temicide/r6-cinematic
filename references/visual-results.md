@@ -211,3 +211,18 @@ Two moving patterns crossed in 31 generated frames at 320 × 180. Both runs used
 Identical patterns lost frames 15–17. A repeat with only the opening marks required new evidence after the overlap. A separate camera control translated a textured image by six and minus four pixels with a 2% enlargement and one degree of clockwise roll. The fit recovered the shift within 0.001 in each screen fraction. A blank background supplied no camera estimate.
 
 A 50 fps live-action study traced one actor's right arm from frame 22 to 75. The fixed and moving crops each kept the torso on 53 of 54 frames. Both omitted a marked hidden wrist and a separate hidden hip from the trace. The four reviewed moving boxes changed wrist readings by a median of 0.0055 in normalized image coordinates over 43 shared measurements. Agreement between readers cannot establish ground truth.
+
+## A hanging arm in a directed shot
+
+This is one exposed ASPset development clip, sampled at 50 fps. Only the acting right arm was in scope on frames 22–75. The rig faced forward while the person in the source turned in depth. I checked both a fixed crop and a following crop with the same hidden points. The wrist was withheld on frame 39 and the wrist and elbow on frames 47–67. Frame 50 also had no usable hip. Both versions used the same 32 visible arm readings. The six-block body and the camera were locked.
+
+The angle below is the difference between the played block's projected long axis and the shoulder-to-wrist direction from the independent calibrated motion annotations. The fit used the reader output. The control used `"arm_fit": "solver"`. Speed is the highest wrist travel between adjacent drawings divided by the time step.
+
+| Crop | Mean angle | Worst angle | Hidden mean on 47–67 | Peak wrist speed in studs/s |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 6.63° → 2.52° | 10.31° → 11.07° | 6.30° → 3.12° | 63.08 → 4.59 |
+| Following | 26.47° → 3.13° | 32.95° → 10.97° | 29.60° → 4.32° | 61.36 → 4.97 |
+
+On the following crop the original arm crossed into the torso around frame 44. The new arm hung clear. The worst distal burial reading dropped from 23.63% to zero. At 649 samples per take, the other five blocks, the camera and the arm outside the selected interval were unchanged. An isolated Studio client played all 163 frames of the following crop. All 4,564 transform comparisons passed and the camera returned.
+
+There are tradeoffs. The fixed crop's largest independent angle increased by 0.76° even though the reader's largest angle decreased slightly. On the following crop the mean absolute error in angular speed between adjacent visible drawings rose from 0.49° to 0.60° per drawing. The return to rest competes with the last visible arm pose. Do a visual check at the boundary. This measures a single projected direction and cannot establish wrist depth, complete body motion or accuracy on new clips.

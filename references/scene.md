@@ -71,6 +71,8 @@ This is an original control at 24 fps. A lookout turns to a fixed indicator. A c
 
 ## Evidence and acting
 
+Use [hidden intervals](source-review.md#when-a-limb-disappears) for a wrist behind a body or a point hidden by a prop. Keep measured and authored intervals distinct. Check the shoulder seat, acting side and entry and exit speed on an isolated arm trace. The [arm comparison](source-review.md#a-relaxed-arm-beside-the-body) explains the automatic option and its limits.
+
 - `actors` is a table keyed by unique role. The first three values in `at` give the floor origin in studs and the last gives yaw in degrees. Local +X is the performer's right, +Y forward, +Z up. An actor's right can be on the left of the picture. Keep body blocks at native size.
 - `shots` starts at 1. Include every actor and prop in every cast. Use `face` for a facing head, `upper` for head, chest and arms, `body` for overall visibility, `detail` or `inset` for a smaller visible subject, `out` for off-screen and `hidden` for an occluded subject inside the image. `partial` leaves visibility unresolved. Add explicit limits for the visible parts and audit the rest yourself. A picture-in-picture reference can guide a separate performance. This tool does not composite pictures.
 - Give each shot measured camera `keys` or an `aim`. Targets may be one subject or several. Try a measured `height` in studs at the subject, `fov` in vertical degrees, `anchor` in screen fractions, `yaw`, `pitch`, `roll`, `pan`, `dolly` and `follow` from 0 to 1. Check the resulting framing and lens changes against the source. Never move an actor to compensate for a pan.

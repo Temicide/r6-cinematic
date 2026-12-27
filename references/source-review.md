@@ -53,3 +53,25 @@ Do not combine `follow` with a fixed trace `box`. Each trace stays inside one sh
 `tracks` includes the crop centre, extent and supporting method. Ordinary velocities use image heights per second, with positive X rightward and positive Y downward. Accelerations use image heights per second squared. Residuals subtract a two-dimensional background fit. The background shift itself is in fractions of frame width and height. Scale above one means the image grew. Positive roll is clockwise. Missing background leaves residuals unknown. Measurements do not cross cuts, unresolved gaps or disputed overlaps.
 
 These are motions of rectangles. A hand entering a crop, loose padding, a turn or a different anchor can change them abruptly. Check size, perspective, camera motion and neighbouring frames before attributing momentum to a character. Use the [played scene review](scene-review.md) to inspect the actual wrist, foot, support and torso on the rig. Check depth, ownership and ground clearance in world space. Preserve deliberate freezes and moving layers during a hold. Recheck the action in the exported player. Keep source pictures, crops and review files local.
+
+## When a limb disappears
+
+Read across the disappearance at normal speed. Check the last clear drawing, the occluding shape and the first trustworthy return. Mark only what the camera loses. For example, add this field at the top level of the scene board used by both `breakdown --seeds` and `block --scene`.
+
+```json
+{
+  "occlusions": [
+    {"who": "Guide", "from": 12, "to": 16, "hidden": ["right_elbow", "right_wrist"], "read": "The far hand passes behind the coat."}
+  ]
+}
+```
+
+Frames are inclusive and must exist in one shot. Split at a cut. You can also hide one point for one frame in `marks`. A visible measurement for a point in its hidden range is a conflict. Check `withheld` in `frames.jsonl` and the labelled review strips. A missing point remains absent from the trace even when a curve carries the pose through the gap. Reacquire the correct side on the way out. Mark a clear anchor or direct an original action when a hidden motion could involve a catch, turn or other change of intent.
+
+## A relaxed arm beside the body
+
+Sometimes a whole-body reader sees a turning figure while the director has locked the torso in another view. Applying just the fitted arm to the locked body can swing it through the chest. On an isolated `human` arm trace with automatic offsets, the scene solver can compare the observed shoulder-to-wrist direction to the block in the actual lens. It can propose a hanging pose with modest forward swing and a soft return to an existing pose at the edge of the trace. The arm stays native size. Short declared occlusions can use surrounding curves when both ends agree. Depth remains ambiguous.
+
+Check `arm_comparisons` in `observations/report.json`. The before and after readings compare the projected direction to visible observations. The speed and third difference checks look for sudden changes at and between keys. Check the selected take at speed, in profile and from above. A small image error can hide a wrong facing direction. A good reading cannot establish a contact.
+
+The comparison skips fast or folded gestures, strong foreshortening, deliberate holds, props, contacts and explicit posing on the arm. It keeps the previous curve when the candidate loses the measured direction, disturbs protected poses or fails physical checks. Add `"arm_fit": "solver"` to that trace to keep the original fit. Use `--refinement off` for a comparison without automatic refinement. Keep the same hidden ranges in both runs.

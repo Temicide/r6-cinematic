@@ -12,7 +12,7 @@ import numpy as np
 
 from reference_block import read, write, local
 from scene_views import ranges
-from scene_sources import parse_marks, STATES
+from scene_sources import observations_by_role, STATES
 from source_follow import follow, overlap, reconcile
 from source_index import Readers, scan, trajectories, background_runs
 from timing import integer
@@ -75,7 +75,15 @@ def seeded(paths, fps, detected, seeds):
         isinstance(seeds.get("cut_note"), str) and seeds["cut_note"].strip()
     ):
         raise ValueError("Explain changes to automatic cuts in cut_note")
-    marks = parse_marks(seeds.get("marks", []), shots, people, props, n, paths)
+    marks = observations_by_role(seeds, shots, people, props, n, paths)
+    for s in shots:
+        hidden = {}
+        for row in marks:
+            f = row["frame"]
+            if s["frame"] <= f <= s["end"]:
+                for k in row.get("hidden", []):
+                    hidden.setdefault(row["who"] + "." + k, []).append(f)
+        s["hidden"] = {key: ranges(ticks) for key, ticks in hidden.items()}
     confirmed = {}
     for s in shots:
         a, b = s["frame"], s["end"]
@@ -195,6 +203,8 @@ def annotate(image, info, subjects, w, h):
     x, y = (w - nw) // 2, (h - nh) // 2
     tile[y : y + nh, x : x + nw] = a
     state = "repeat?" if info.get("repeat") else "read" if info["read"] else "motion"
+    if info.get("withheld"):
+        state = "hidden  " + ", ".join(info["withheld"])
     return label(tile, "F" + str(info["frame"]) + "   " + state)
 
 
@@ -322,6 +332,9 @@ def describe(rows, shot, subjects, fps):
         review.extend(cast[who]["anchors"][:2])
         for lo, hi in cast[who]["crowded"][:1]:
             review.extend([lo, hi])
+    for intervals in shot.get("hidden", {}).values():
+        for first, last in intervals:
+            review.extend([first, last])
     return sorted(set(review))
 
 
@@ -366,6 +379,9 @@ def media(folder, paths, rows, shots, subjects, fps, movie):
                 x, y = run["shift"]
                 text += f" Image drift {x:+.1%} across and {y:+.1%} down. Scale {run['scale']:.3f}×. Roll {run['roll']:+.1f}°."
             page.append("<p>" + html.escape(text) + "</p>")
+        for name, spans in s.get("hidden", {}).items():
+            dates = ", ".join(f"F{a}–{b}" if a != b else f"F{a}" for a, b in spans)
+            page.append(f"<p>Withhold {html.escape(name)} for {dates}.</p>")
         for role in s.get("unresolved", {}):
             if role not in s["subjects"]:
                 page.append(
@@ -438,6 +454,11 @@ def inspect_source(opts):
     readers = Readers(opts.readers == "auto")
     rows = scan(paths, cuts, readers, every, tracks)
     trajectories(rows, cuts, fps)
+    for s in shots:
+        for key, spans in s.get("hidden", {}).items():
+            for a, b in spans:
+                for f in range(a, b + 1):
+                    rows[f].setdefault("withheld", []).append(key)
     dst.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=dst.parent, prefix=".breakdown-") as tmp:
         out = Path(tmp) / "source"
