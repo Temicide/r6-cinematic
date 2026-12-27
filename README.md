@@ -63,6 +63,16 @@ The `--fast` flag runs ingest, blocking, diagnostics and export in one invocatio
 
 Inspect the source and played pictures together. A clean geometry check cannot spot every wrong gesture. Correct a missed hand or cut with [measured guides](references/blocking.md). For example, rerun `python scripts/r6.py block work/hello --marks guide.json --out work/revision --fast`. For one missed wrist, a complete guide can be as small as `{"fixes":{"12":{"right_wrist":[0.35,0.14]}}}`. Measure those coordinates on the actual picture, relative to the top left. Each candidate keeps the original study intact. Edit the candidate directly for acting, timing, contacts and camera polish. Use `build` again after an edit. A failed check keeps the review and withholds the game export.
 
+## When the subject crosses a fixed shot
+
+If the background stays put while the subject walks, pivots, reaches or jumps, fit a shared stage and camera. Start from an existing unposed study with an agreed story. Keep one crop around the entire performance.
+
+```sh
+python scripts/r6.py block work/turning --detector human --tripod --travel --build
+```
+
+Check which person the reader followed, the planted sole, both ends of a jump and the first free step. See the [playback checks, six unseen shots and remaining failures](references/travel.md). Use measured marks or the normal camera path if the background moves.
+
 ## What it can see
 
 - **Footwork** can recover alternating side-view steps, a braced lunge, heel-to-toe pivots and an estimated root path under a tracking camera. Check the [floor prints](references/blocking.md#check-motion-against-a-fixed-floor) separately from the lens. A game controller still has to supply the corresponding travel.

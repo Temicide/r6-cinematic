@@ -285,7 +285,26 @@ def recover(net, paths, order, box, rows):
     return window, trial, weak
 
 
-def observe(net, paths, order, camera, box, cuts=(1,)):
+def initial_view(frames, readings, fps):
+    """Use a stable opening angle for a turning actor in a known fixed view."""
+    if len(frames) < 8:
+        return "auto"
+    end = frames[0] + max(9, round(0.35 * fps))
+    group = [readings[f] for f in frames if f < end]
+    if len(group) < max(7, 0.62 * (end - frames[0])):
+        return "auto"
+    votes = Counter(guess_view(*q) for q in group)
+    best = facing(group)
+    if best == "auto" or votes[VIEW[best]] < 0.63 * len(group):
+        return "auto"
+    if votes[(VIEW[best] + 180) % 360 if best in ("front", "back") else -VIEW[best]] > 0.16 * len(
+        group
+    ):
+        return "auto"
+    return best
+
+
+def observe(net, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
     from hidden_wrist import recover as hands
     from body_window import follow
 
@@ -302,10 +321,42 @@ def observe(net, paths, order, camera, box, cuts=(1,)):
             readings[f] = (uv, aspect)
     for start, end in zip(cuts, [*cuts[1:], math.inf]):
         subset = [f for f in order if start <= f < end]
-        recovery = follow(net, paths, subset, box, readings, predict)
+        from same_person import inconsistent, consistent
+
+        mixed = inconsistent(subset, readings)
+        if mixed:
+            # A full frame can have a high-confidence hip and neck from
+            # different people. A coverage check alone cannot catch this.
+            # Withhold those votes and require one clear foreground track.
+            from install_rtmw import available, PEOPLE
+            from person_path import People, follow as track
+
+            if locator is None:
+                weight = available(PEOPLE)
+                locator = People(weight) if weight else False
+            recovery = track(net, paths, subset, box, {}, predict, locator) if locator else None
+            if not consistent(subset, readings, recovery):
+                raise ValueError(
+                    f"Torso points conflict at F{start}–{subset[-1]}. Inspect actor identity and rerun with an isolated --box or marked poses."
+                )
+        else:
+            recovery = follow(net, paths, subset, box, readings, predict)
+        # A torso may be visible at wide scale even when the shoulder pair
+        # and face are too small to establish a direction. Use the confident
+        # positions to request new pixels before inferring any missing sides.
+        if recovery is None and locked_fps and subset and camera(subset[0]) == "auto":
+            anchors = {
+                f: readings[f]
+                for f in subset
+                if f in readings and guess_view(*readings[f]) is not None
+            }
+            if len(anchors) < 0.85 * len(subset) and len(anchors) < sum(
+                f in readings for f in subset
+            ):
+                recovery = follow(net, paths, subset, box, anchors, predict)
         if recovery is None:
             recovery = recover(net, paths, subset, box, readings)
-        by_person = False
+        by_person = mixed
         if (
             not recovery
             and len(subset) >= 6
@@ -332,6 +383,8 @@ def observe(net, paths, order, camera, box, cuts=(1,)):
             readings.update(found)
         frames = [f for f in subset if f in readings]
         side = facing([readings[f] for f in frames])
+        if side == "auto" and locked_fps:
+            side = initial_view(frames, readings, locked_fps)
         for f in frames:
             uv, aspect = readings[f]
             view = camera(f)
@@ -348,6 +401,8 @@ def observe(net, paths, order, camera, box, cuts=(1,)):
                 data["views"] = 2
                 if by_person:
                     data["locator"] = "yolox-s"
+                    if mixed:
+                        data["disputed_track"] = True
                 rect = window[f] if isinstance(window, dict) else window
                 data["focus"] = [round(float(u), 6) for u in rect]
             answers[f] = data, None

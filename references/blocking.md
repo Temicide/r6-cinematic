@@ -6,7 +6,7 @@ Read the agreed story. Watch the complete action before accepting a solve. Write
 
 1. **Matching measured recording.** If the source performance is yours and comes with the corresponding six-block transform stream, pass `--recording path/to/filmed.json --source-role A --from-frame 268`. Frame 268 becomes delivery frame 1. The file needs `first`, `last`, `fps`, `wide`, `cuts`, `cam` and `roles`. Each camera sample is a position, nine row-major orientation values and twice the tangent of half the vertical field of view. Each block supplies `at` and `turn` arrays in stage space, Z up. This route reads numbers only. Check source and delivery alignment. It carries the actor and lens. Author the prop, contact, sound and event tracks separately.
 2. **Original R6 movement.** Start with a story, a local motion plan or an authorized recording of transforms. Use the pose and timing tools for a new performance. The public toolkit has no automatic R6 video reader.
-3. **Human movement study.** Use `--detector human` for a single visible performer. Prefer the local RTMW-x reader for human and drawn volleyball studies. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. With a local MediaPipe bundle you can work across platforms.
+3. **Human movement study.** Use `--detector human` for a single visible performer. Start with the local RTMW-x reader for live action and drawn characters. Check a face turn, a folded pose and a fast accent before trusting the track. Resolve shoulders, wrists, hips and ankles against the source. Turn a bent arm into a rigid, sliding forearm. Preserve the wrist direction. Match weight, timing and support to the real action. With a local MediaPipe bundle you can work across platforms.
 4. **Drawings, difficult views and mixed shots.** Mark the clearest extremes and breakdowns yourself. A still describes a pose. Give the action its missing approach, follow-through and recovery. For several stills provide a timing map. For an original performance use the story, an appropriate motion example and authored keys.
 
 For a video, auto detection uses the human reader. Examine the numbered pages before using a result. Use all frames for contact, cuts, fast motion and short holds. `--every 3` is for a first look at long footage.
@@ -37,10 +37,27 @@ An explicit `--human-model` takes precedence over `R6_HUMAN_MODEL`, the verified
 
 ## Decisions the animator owns
 
-- **Support**. Use `--support stand` for two fixed soles. Use `--support free` for a step, roll or jump and supply the relevant prints and air intervals. Auto checks still feet per shot and attempts to identify a full side-view somersault. Its inferred rise is an initial estimate in studs. Override it when the reference or game gives the height. Verify the launch, airborne centre and first impact at the real frame rate.
+- **Support**. Use `--support stand` for two fixed soles. Use `--support free` when you intend to supply the print or flight intervals yourself. Auto checks still feet per shot and attempts to identify a full side-view somersault. Its inferred rise is an initial estimate in studs. Override it when the reference or game gives the height. Verify the launch, airborne centre and first impact at the real frame rate.
 - **Travel**. Use `--tripod` for a locked lens, or `--travel` for lateral root motion under a locked lens. Follow the floor or a fixed line to tell the difference between an actor moving and a camera moving. Forward depth, a tracking camera and a zoom can look alike. Measure stage distances and move the root explicitly when depth matters.
 - **Sides**. Green means actor right on the observation pages. Orange means actor left. A frontal right hand normally begins on the left of the picture. Keep an arm's anatomical name as it passes across the chest. Check the frame before, at and after the crossing.
 - **Multiple actors**. Isolate one role at a time into separate fresh candidates using the same clock. Reconcile both in one world and use one camera. Key their shared contact and separate them on release. Name the final controller and verify that only one event fires.
+
+## Read a fixed camera performance
+
+Use the [fixed-camera playback checks and limits](travel.md) for crossings, turning, paired jumps, foot rolls and grounded recovery.
+
+Use this for a walk across a room, a turn and reach, a short hop, a fight rehearsal or a held pose with a change of support. Check a background corner and two separate points on the ground across the full shot. If the lens moves or a cut changes the floor, separate the shots and recover the camera first. Use the animated camera and measured positions when they exist.
+
+```sh
+python3 "$R" block "$STUDY" --out "$NEW" --detector human --tripod --travel --build
+```
+
+Start from an unposed study with its agreed story. Give the new candidate an unused output path. Keep every source frame. This fit uses one person in one view with a visible floor, automatic support, no marks and at most 2,000 frames. A region can isolate the actor. Check that it covers the entire movement. The wide view needs enough observations to connect one body across the frame. A closer pass rereads uncertain frames from the source. It leaves a gap if the new measurements cannot follow that actor.
+
+1. **Read the turn.** A stable opening view can keep the camera fixed while the actor turns. A shoulder line that narrows as the nose moves to one side suggests a body turn. A short hip-to-neck line with shoulders still wide suggests a bow. Compare the actual sleeve over the face and the return to profile. Side estimates become unreliable on spins, inverted figures, tilted cameras and some stylized proportions. Use the original drawings to settle the direction.
+2. **Read the support.** The solver estimates stage scale and lateral travel together. A quiet ankle can anchor the end of a rigid leg. See `plants` and `flights` in `observations/report.json`. Confirm the load against the original ground, then watch the sole across fractional frames. A high heel with a low toe can still be carrying weight. Look for a rise in the chest and both feet before interpreting it as a jump. A hand taking weight, a stair, a seat or a missing floor needs its own support decisions.
+3. **Keep the best take.** Compare the original clock and the evaluated Blender motion at entry, load, release, impact and recovery. Inspect the second view. Look for an elbow-shaped detour carried by the single block, a slipping footprint and a hand that changes sides behind the chest. Make a [directed correction](direction.md) only on weak ranges. Preserve holds and accents and replay the result in Studio.
+4. **Choose a fallback.** With a known lens, `--travel --support free` keeps the ordinary lateral fit without these support estimates. Use measured marks to override a wrong actor, limb, plant or jump. Use `--view` when you can identify the initial camera side. Depth, force, exact toe pressure and prop ownership remain uncertain in a single image stream.
 
 ## Check motion against a fixed floor
 

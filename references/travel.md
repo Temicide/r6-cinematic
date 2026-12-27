@@ -1,0 +1,43 @@
+# Moving across a fixed shot
+
+Use this path when the floor and background stay in place as the performer moves. Good examples include rising from a chair, moving into a reach, changing direction and a standing jump. A slow tracking shot can disguise several steps. Check two background features near opposite edges before choosing it.
+
+Start with the agreed story, an authorized clip and an unposed study. Keep the source clock and one consistent crop around the whole movement. Use the local human reader with person detection when available. From the skill folder, run the following with a new output directory.
+
+```sh
+python scripts/r6.py block "$STUDY" --detector human --tripod --travel --out "$TAKE" --build
+python scripts/r6.py direct "$TAKE" --out "$REVIEW" --movie
+```
+
+This solve needs a single connected performance with a visible floor, full sampling and automatic support. It limits the special fit to 2,000 frames. Split longer footage on real shot boundaries. Use ordinary human detection with measured points for an uncertain subject, a moving camera, stylized perspective or a cropped body. With an authored root and a reliable lens, `--travel --support free` disables estimated prints.
+
+## Check each decision in playback
+
+1. **Follow one person.** Compare the first clear chest, the crossing and the last clear chest. A fast turn can move the hip and neck together. Repeated stretches where just one moves can indicate two bodies in a single pose. The reader rechecks that case against a separate person track. It looks for agreement across distant parts of the original. When identity stays ambiguous, reduce the region or supply marks. Inspect gaps as well as accepted joints.
+2. **Locate the turn in the torso.** Compare face direction, which shoulder hides the chest, hip width, and the step that takes weight. Keep the floor fixed. An in-place twist should change the silhouette while a stationary background stays still. A flipped body can put both wrists close to the right pixels. Check from the side.
+3. **Read the foot from heel through toe.** Look for a planted end rolling through one footprint. A one-frame thigh reversal can create a visible twitch while the tip hardly moves. The local repair checks adjacent keys, follows the loaded end, tests clearance and protects marks, cuts, flights, holds and pinned frames. Check each reported `supported_rolls` range and a few frames either side. A real change of direction needs its own key.
+4. **Separate a tuck from a step.** If both shoes rise together in a nearly straight-on jump, one rigid leg can appear to shorten. Inspect both ends of the jump and the changing space below the pelvis. The paired fit needs two measured ankles, similar heights and a stable torso. It preserves the takeoff and landing keys. For a scissor kick or a staggered landing, provide the separate plants and flight manually.
+5. **Let the hips accept the weight.** Compare the lowest point after landing with the reference. Lean the chest and let the leg blocks swing in depth about the foot. Look for an arm continuing with the elbow when the wrist disappears. The elbow is a direction cue. It does not establish hand contact.
+6. **Watch for an approach.** If a person grows in the frame and the supporting shoe tracks downward over several steps, the camera may be looking down a sloped line of sight. Use the same stationary lens for the whole passage. Keep the last quiet ankle planted through the start of the heel roll. Judge the rise of a light hop against the floor between prints. A lifted knee alone can give a false takeoff.
+
+Review `observations/report.json`, the ordered source frames and the actual Blender action. Include the next free drawing and the final recovery. Use [directed edits](direction.md) on the bad passage only. Keep the earlier take until the replay and Studio comparison agree.
+
+## What the checks show
+
+We kept the camera, 50 fps clock, input crop, RTMW reader, automatic repair and export criteria fixed for six previously unopened [ASPset-510](https://github.com/anibali/aspset-510) sports clips. They cover 1,214 frames and 4,856 wrist and ankle targets. The actors already appeared in development. The original capture data supplied the target projections after the two candidates were frozen. Both versions found 1,194 frames. Scores include every played frame and cases that failed export.
+
+| Metric | Previous release | Frozen fixed-camera trial |
+| --- | ---: | ---: |
+| Endpoints within 5% of cropped picture height | 3,166 | 3,607 |
+| Takes passing export | 2 / 6 | 4 / 6 |
+| Clear arm and leg exchanges | 28 | 10 |
+| Mean wrist error in picture heights | 8.77% | 7.61% |
+| Mean foot error in picture heights | 13.20% | 11.48% |
+| Median planted tip travel in studs | 0.487 | 0.047 |
+| 90th percentile planted tip travel in studs | 1.670 | 1.079 |
+| Mean torso direction error | 8.48° | 8.55° |
+| Local processing time, 16 GB M4 | 804 s | 755 s |
+
+After opening those results we corrected a spectator crossing, a reversing support leg and an implausible split on a tucked jump. A further check on a player approaching a fixed camera improved 696 to 731 of 844 endpoints within tolerance. Wrist error fell from 1.18% to 0.89% of picture height and foot error fell from 5.08% to 3.91%. The mean heading error on that same shot increased from 9.7° to 12.3° and the hip path error rose from 0.82% to 0.95%. We then used all 18 available shots for development. In this later pass 12,692 of 14,416 endpoints fell within the same tolerance. All 18 exported. Studio sampled 3,604 frames at seven instants per frame across six blocks. All 151,368 comparisons passed, with the largest block discrepancy below 0.015 stud. That measures playback agreement only.
+
+We checked for a side exchange only when the projected endpoints were more than 8% of picture height apart and swapping the pair improved their summed distance by more than 8%. One arm and eight leg exchanges remained. The stance estimate uses low, slow feet in measured 3D for at least five ticks. The longest residual slide reached 1.82 studs. Heading still missed by more than a quarter turn on 53 frames. Treat a spin, a hand near the face, a cropped shoe, a stair, a prop or a person obscuring the performer as a reason to inspect the original sequence before export. The 18-shot results are development measurements. A separate test is needed to establish how often these fixes generalize.

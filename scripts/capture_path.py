@@ -114,6 +114,8 @@ class ContactPath:
                     trial[:, :, 2] = np.maximum(trial[:, :, 2], bottom[rows])
                     if norm(trial - orig[rows]).max() < 0.635:
                         centres[rows] = trial
+        if self.ground:
+            meet_support(centres, bottom, fixed, self.seated[indices], chest)
         load = fixed.copy()
         load[:, :2] = True
         # A low finger or toe can be a consequence of the crossing repair.
@@ -147,12 +149,12 @@ class ContactPath:
                 centres[:, :, 2] = np.maximum(centres[:, :, 2], bottom)
         conflicts = np.zeros_like(fixed)
         for j, k, query in peers:
-            hit = query(centres[:, j], centres[:, k])[0] < -0.199
+            hit = query(centres[:, j], centres[:, k])[0] < -0.179
             conflicts[:, j] |= hit
             conflicts[:, k] |= hit
         for j, query in chest:
             g = query(centres[:, 0], centres[:, j])[0]
-            conflicts[:, j] |= (g < -0.61) | (g > 0.041)
+            conflicts[:, j] |= (g < -0.61) | (g > 0.034)
         if (conflicts & ~load).any():
             recover(centres, turn, orig, bottom if self.ground else None, load, conflicts)
         fair_arc(centres, turn, orig, bottom if self.ground else None, load)
@@ -221,11 +223,11 @@ def recover(c, turn, original, floor, load, conflicts):
         errors = (
             4.0 * np.maximum(body - 0.018, 0.0) ** 2
             + np.maximum(-0.589 - body, 0.0) ** 2
-            + 3.0 * np.maximum(-0.18 - peer, 0.0) ** 2
+            + 3.0 * np.maximum(-0.17 - peer, 0.0) ** 2
         )
         move = norm(options - start)
         price = 2600.0 * errors + move**2 + 0.25 * norm(options - x) ** 2
-        price[(move > 0.64) | (body > 0.044) | (peer < -0.205) | (body < -0.611)] = np.inf
+        price[(move > 0.64) | (body > 0.035) | (peer < -0.180) | (body < -0.611)] = np.inf
         k = price.argmin()
         if np.isfinite(price[k]) and errors[k] < errors[0]:
             x[:] = options[k]
@@ -280,7 +282,12 @@ def fair_arc(c, u, raw, floor, fixed):
             peer = np.min([gap(k) for k in range(1, 6) if k != j], axis=0)
             delta = options - x
             length = norm(delta)
-            allow = (peer > -0.202) & (body < 0.041) & (body > -0.608) & (length < 0.644)
+            allow = (
+                (peer >= min(-0.179, peer[0] - 1.0e-8))
+                & (body <= max(0.034, body[0] + 1.0e-8))
+                & (body > -0.608)
+                & (length < 0.644)
+            )
             if not allow[0]:
                 break
             order = np.flatnonzero(allow)
@@ -315,3 +322,56 @@ def fair_arc(c, u, raw, floor, fixed):
 
             if metric(trial) + 0.002 < metric(old):
                 c[3 * a : 3 * a + 3, j] = raw[3 * a : 3 * a + 3, j] + trial
+
+
+def meet_support(centres, bottom, fixed, seated, chest):
+    """Lift or lower a double-supported body around a rolling hip.
+
+    A sole rotated up to the ankle may leave the chest above it in
+    between keys. Move only the free parts along one short smooth arc.
+    The chord is unchanged at both keys. Keep all planted tips exact.
+    """
+    if len(fixed) % 3:
+        return
+    support = fixed[:, 4:] & ~seated[:, None]
+    risk = np.zeros(len(fixed), bool)
+    planes = []
+    for j, query in chest:
+        if j < 4:
+            continue
+        g, d = query(centres[:, 0], centres[:, j])
+        active = support[:, j - 4]
+        risk |= active & ((g > 0.030) | (g < -0.605))
+        planes.append((active, g, d))
+    arc = np.array([0.75, 1.0, 0.75])
+    for group in np.unique(np.flatnonzero(risk) // 3):
+        rows = slice(group * 3, group * 3 + 3)
+        if fixed[rows, 2:4].any():
+            continue
+        error = []
+        normal = []
+        for active, g, d in planes:
+            enabled = active[rows]
+            if not enabled.any():
+                continue
+            # The positive axis points from torso to thigh. Move the
+            # torso toward the thigh to close a seam or away to open it.
+            for sign, limit in ((1.0, 0.018), (-1.0, 0.584)):
+                error.extend(((sign * g[rows] - limit) / arc)[enabled])
+                normal.extend(sign * d[rows][enabled])
+        direction = np.asarray(normal)
+        need = np.asarray(error)
+        delta = np.zeros(3)
+        for _ in range(10):
+            miss = need - direction @ delta
+            k = miss.argmax()
+            if miss[k] < 1.0e-5:
+                break
+            delta += miss[k] * direction[k]
+        if norm(delta) > 0.105 or np.max(need - direction @ delta) > 0.003:
+            continue
+        moved = centres[rows] + arc[:, None, None] * delta * (~fixed[rows])[..., None]
+        if np.min(moved[:, :2, 2] - bottom[rows, :2]) < -0.0001:
+            continue
+        moved[:, :, 2] = np.maximum(moved[:, :, 2], bottom[rows])
+        centres[rows] = moved

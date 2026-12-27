@@ -94,12 +94,12 @@ def performer(screen, world, aspect, view, box):
     ), None
 
 
-def read_people(model, paths, order, camera, box, cuts=(1,)):
+def read_people(model, paths, order, camera, box, cuts=(1,), *, locked_fps=None):
     path = Path(model).expanduser()
     if path.is_file() and path.suffix.lower() == ".onnx":
         from wholebody import session, observe
 
-        return observe(session(path), paths, order, camera, box, cuts)
+        return observe(session(path), paths, order, camera, box, cuts, locked_fps=locked_fps)
     if not path.is_file() or path.suffix.lower() != ".task":
         raise ValueError("--human-model needs an RTMW-x .onnx, a MediaPipe .task, or vision")
     try:

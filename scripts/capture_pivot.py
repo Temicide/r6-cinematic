@@ -23,7 +23,7 @@ def pivots():
     return np.concatenate((np.eye(3)[None], turn))
 
 
-def align(mid, chest, crown, head, blocks, locked, fps):
+def align(mid, chest, crown, head, blocks, locked, fps, tolerance=0.045):
     """Roll a compressed block about the loaded end.
 
     Test nearby angles, then trace the whole local interval before changing any
@@ -47,7 +47,7 @@ def align(mid, chest, crown, head, blocks, locked, fps):
                 near[shift:] |= locked[:-shift, 2:].any(1)
                 near[:-shift] |= locked[shift:, 2:].any(1)
             depth_limit[~near] = 0.454
-        bad = (gap < -depth_limit) | (gap > 0.045)
+        bad = (gap < -depth_limit) | (gap > tolerance)
         other = [(a, b, HALF) for k, (a, b) in enumerate(blocks) if k != j] + [(crown, head, HEAD)]
         for a, b, size in other:
             bad |= separate(a, b, size, c, r, HALF)(a, c)[0] < -0.149

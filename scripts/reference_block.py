@@ -221,7 +221,9 @@ def observations(plan, paths, marks, opts):
         if model and model != "vision":
             from human_pose import read_people
 
-            responses = read_people(model, paths, order, camera, box, cuts)
+            fixed = opts.travel and not marks and opts.every == 1 and opts.support == "auto"
+            options = {"locked_fps": plan["fps"]} if fixed else {}
+            responses = read_people(model, paths, order, camera, box, cuts, **options)
         else:
             responses = {}
             found = capture([paths[f] for f in order])
@@ -266,6 +268,7 @@ def facts(rows):
             crops=d.get("views", 1),
             **({"rechecked": d["rechecked"]} if d.get("rechecked") else {}),
             **({"locator": d["locator"]} if "locator" in d else {}),
+            **({"disputed_track": True} if d.get("disputed_track") else {}),
             **({"focus": d["focus"]} if "focus" in d else {}),
             inferred={k: v.round(7).tolist() for k, v in d.get("inferred", {}).items()},
             **({"discounted": d["discounted"]} if d.get("discounted") else {}),
@@ -388,6 +391,14 @@ def solve(opts):
                 )
             support = "free"
         plan["foot_analysis"] = support == "auto" and "plants" not in marks and not manual
+        plan["fit_travel"] = bool(
+            opts.travel
+            and support == "auto"
+            and not marks
+            and opts.every == 1
+            and not manual
+            and n <= 2000
+        )
         if plan["plants"] or plan["flights"] or opts.travel:
             support = "free"
         plan["infer_flight"] = "flights" not in marks and "plants" not in marks and not manual
@@ -435,6 +446,10 @@ def solve(opts):
             write(evidence / "marks.json", marks)
         try:
             notes = coverage(observed, cuts, n, plan["fps"], pins, plan["clip"])
+            if any(d.get("disputed_track") for d in observed.values()):
+                notes.append(
+                    "The first torso path was inconsistent. Re-read the dominant foreground track. Confirm the same actor through crossings and occlusions."
+                )
             if fixes := sorted(f for f, d in observed.items() if d.get("corrected")):
                 notes.append(
                     f"Applied point corrections on frames {fixes}. Compare the original coordinates under corrected in observations/points.json."
@@ -554,7 +569,22 @@ def solve(opts):
                 "pose_rows": len(rows),
                 "role": role,
                 "support": "stand" if feet else "free",
-                "plants": plan.get("plants", []),
+                "plants": plan.get("stage_contacts", plan.get("plants", [])),
+                **(
+                    {"foot_guides": plan["bridged_feet"]}
+                    if plan.get("stage_contacts") is not None and plan.get("bridged_feet")
+                    else {}
+                ),
+                **(
+                    {"retried_footprints": plan["foot_retry"]}
+                    if plan.get("stage_contacts") is not None and plan.get("foot_retry")
+                    else {}
+                ),
+                **(
+                    {"supported_rolls": plan["settled_rolls"]}
+                    if plan.get("stage_contacts") is not None and plan.get("settled_rolls")
+                    else {}
+                ),
                 "flights": plan.get("flights", []),
                 "source_story": hashlib.sha256(original).hexdigest(),
                 "notes": notes,

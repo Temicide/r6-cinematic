@@ -115,6 +115,16 @@ def build(src, folder, plan, role, observed, rows, feet, cuts, pins, panels, mar
                 f"Adjusted interpolated block offsets on frames {changed}. Check those arcs."
             )
             rows.update(movie["actors"][role]["keys"])
+    if plan.get("locked_delivery"):
+        from video_path import adapt
+        import numpy as np
+
+        try:
+            adapt(movie, role, observed, plan, notes)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            notes.append("Kept the first guide after an uncertain contact fit. " + str(exc)[:140])
+        if "stage_contacts" in plan:
+            rows.update(movie["actors"][role]["keys"])
     take = Take(movie)
     reference(folder, take)
     write(folder / "motion.json", movie)

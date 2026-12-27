@@ -433,6 +433,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         flight_preview(observed, plan.get("flights", []), classic)
         calibrate(observed, cuts, plan)
         people = any(d.get("method") in ("2d", "3d") for d in observed.values())
+        if people and travel and plan.get("fit_travel"):
+            from tripod_track import follow_track
+
+            notes.extend(follow_track(observed, samples, cuts, plan, pins, classic))
         if people:
             from camera_reach import reach, normalize
 
@@ -443,6 +447,10 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
                 from leg_spacing import separate
 
                 separate(samples, observed, plan, classic, cuts)
+            if plan.get("locked_delivery"):
+                from step_floor import support as land
+
+                notes.extend(land(observed, samples, cuts, plan, pins, classic))
             reach(samples, observed, plan, classic, cuts)
         adjust_tips(samples, observed, plan)
         if people:
@@ -468,5 +476,16 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         from exposure_sheet import freeze
 
         freeze(samples, plan["holds"])
+    if classic and plan and plan.get("locked_delivery"):
+        from video_path import classic_samples, report
+
+        try:
+            matched = classic_samples(samples, plan, observed)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            matched = None
+            notes.append("Kept the first guide after an uncertain contact fit. " + str(exc)[:140])
+        if matched is not None:
+            report(plan, plan["stage_contacts"], notes)
+            return matched, legs, notes
     rows = sparse(samples, observed, pins, cuts, classic)
     return rows, legs, notes

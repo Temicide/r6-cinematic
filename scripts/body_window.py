@@ -34,7 +34,10 @@ def anchors(rows, order, box):
     size = np.median(height)
     side = np.asarray(box).reshape(2, 2)
     span = (side[1] - side[0]) * scale
-    if not 0.055 <= size <= 0.18 or max(span[0] / 0.75, span[1]) < 5.3 * size:
+    # In a wide frame the network rescales the subject to fit the full width.
+    # A tall player can still occupy only a small part of the detector crop.
+    maximum = 0.26 if span[0] > 1.5 * span[1] else 0.18
+    if not 0.055 <= size <= maximum or max(span[0] / 0.75, span[1]) < 5.3 * size:
         return
     if np.ptp(np.percentile(height, [10, 90])) > 0.60 * size:
         return
@@ -51,6 +54,41 @@ def anchors(rows, order, box):
     ):
         return
     return good, obs, size, scale
+
+
+def fill_intervals(net, paths, order, box, trial, boxes, weak, predict, size, scale):
+    """Re-read a short, bracketed gap at a closer scale. Never synthesize observations."""
+    known = [f for f in order if f in trial]
+    if len(known) < max(6, 0.74 * len(order)):
+        return
+    search = {}
+    centres = {}
+    half = size * 3.9 * np.array([0.375, 0.50])
+    for a, b in zip(known, known[1:]):
+        if not 1 < b - a <= 8:
+            continue
+        start = target(trial[a][0]) * scale
+        finish = target(trial[b][0]) * scale
+        if np.linalg.norm(start - finish) > min(1.6, 0.42 * (b - a)) * size:
+            continue
+        for f in range(a + 1, b):
+            c = start + (finish - start) * ((f - a) / (b - a))
+            centres[f] = c
+            search[f] = np.r_[(c - half) / scale, (c + half) / scale].tolist()
+    if not search:
+        return
+    revised = {}
+    for f, uv, aspect in predict(net, paths, sorted(search), search, revised):
+        if not {"hip", "neck"} <= uv.keys() or not inside(uv["hip"], box):
+            continue
+        height = np.linalg.norm((uv["neck"] - uv["hip"]) * scale)
+        if not 0.64 * size <= height <= 1.45 * size:
+            continue
+        if np.linalg.norm(target(uv) * scale - centres[f]) > 0.31 * size:
+            continue
+        trial[f] = uv, aspect
+        boxes[f] = search[f]
+        weak[f] = revised.get(f, {})
 
 
 def follow(net, paths, order, box, rows, predict):
@@ -109,6 +147,8 @@ def follow(net, paths, order, box, rows, predict):
             read(ticks)
             support.extend(f for f in ticks if f in trial)
 
+    if size > 0.18:
+        fill_intervals(net, paths, order, box, trial, boxes, weak, predict, size, scale)
     count = sum(f in rows for f in order)
     if len(trial) < max(0.84 * len(order), count + 0.10 * len(order)):
         return
