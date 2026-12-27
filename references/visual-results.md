@@ -179,3 +179,18 @@ Two original exercises tested the scene planner and playback. Both were used for
 - Both exercises ran at 24 fps with two actors, one sphere and cuts. A separate local player replay in Studio checked 5,376 and 4,032 transforms, including subframe samples. The event order and camera restoration matched. These are transfer checks. They say nothing about whether the acting is good. The image tracker could not follow both stylized bodies reliably, so the review used ordered pictures and the measured rig.
 - A separate detector exercise used 54 drawings from an existing human development clip. The hip was declared hidden on one frame and the right wrist on another. The former frame was rejected and the latter landmark excluded. The trace supplied 15 sparse arm keys on the requested interval. This tests scope and evidence handling. It is not a held-out motion quality estimate.
 - An independent reload caught a free prop turning differently between two delivery frames. Blender's automatic easing disagreed with player interpolation. Fitting the rotation and using the correct release interval reduced the largest absolute transform component difference in that scene from 0.01873 to below 0.000002. The portable builder now checks free and held props on every quarter interval, including changing offsets.
+
+## Reviewing a change on the played cast
+
+This is a development control. The two actors, indicator, shots, frame ranges and intended action were directed in advance. A comparison used the same 72-frame study, calibrated lens and actor poses at 24 fps. The short arm happened during a turn toward the camera. The block stayed at its original size. Consecutive frames revealed what was hard to see in the raised pose alone.
+
+| Right hand, frames 31–39 | Shortest projected arm axis in picture heights | Peak speed in studs/s | Peak frame | Largest third difference in studs/frame³ |
+| --- | ---: | ---: | ---: | ---: |
+| First draft | 0.0510 | 18.29 | 35 | 0.280 |
+| One new key | 0.1532 | 15.54 | 34 | 0.454 |
+| Several keys | 0.1434 | 15.96 | 34 | 0.416 |
+| Keys and adjusted handles | 0.1348 | 16.36 | 35 | 0.233 |
+
+Both early edits made the arm easier to see. They also brought the speed peak forward and introduced abrupt speed changes. The third edit kept the accent and the subsequent hold at frames 39–46. Only the right arm moved, from frame 31.25 to 38.75. Review of the lens, profile and high view supported keeping that arc. The signal cue now uses a similar passing action. A new build reached 0.1346 in the same interval and peaked at frame 35. A client replay checked 4,032 transforms with zero faults and found all three markers in order.
+
+A separate deliberately poor key drove the arm 0.262 studs into the head near frame 34.75. Keeping it failed. The rollback matched every recorded sample. These controls exercise [review, selective editing and rollback](scene-review.md). They do not establish quality on unseen performances or different cameras.

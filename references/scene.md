@@ -83,3 +83,5 @@ This is an original control at 24 fps. A lookout turns to a fixed indicator. A c
 ## Decide what to keep
 
 Read `observations/scene.json` for the input, `observations/points.json` for marks and traces, and `observations/report.json` for applied channels, visibility failures and world checks. These files describe the first draft. Rebuild after edits. Edit the derived `motion.json` or revise the board and reblock to a separate directory. Keep the original playback. Inspect synchronized source and rendered sequences at speed, then inspect slow and alternate views around the action. A missing hand, wrong direction, covered expression, accidental hold, unsupported landing or bad depth matters even if all the measured points pass. Keep the best verified curves and record what required manual direction.
+
+The normal directed build also prepares a [played scene review](scene-review.md). Open the full comparison in `blocked-review/watch/index.html`. Use the matching action and timing in the original reference to guide a small edit, then compare and keep or roll back the result.

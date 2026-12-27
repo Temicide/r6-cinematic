@@ -120,6 +120,17 @@ def rows(folder, first, last, parts):
 
 
 def show(opts):
-    for row in rows(Path(opts.folder), opts.first, opts.last, opts.part):
+    folder = Path(opts.folder).resolve(strict=True)
+    if (folder / "draft.npz").is_file() and (folder / "watch/timing.json").is_file():
+        from scene_score import scene_rows
+
+        source = scene_rows(folder, opts)
+    else:
+        if opts.who or opts.take or opts.quarters:
+            raise ValueError(
+                "Use the actor, take and subframe options with a directed scene review"
+            )
+        source = rows(folder, opts.first, opts.last, opts.part)
+    for row in source:
         print(json.dumps(row, allow_nan=False, separators=(",", ":")))
     return 0

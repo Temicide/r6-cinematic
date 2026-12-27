@@ -250,6 +250,7 @@ def blocking(role, source, n, readings=(), windows=()):
                 raise ValueError(f"Overlapping cues for {role}.{k}. Split their channels.")
             staged[k].append((a, b, hit, hold, hand, goal[k], strength, anticipate, follow, act))
     # The sparse cue owns the phrase. Preserve every explicit key on that curve.
+    extra_handles = defaultdict(dict)
     for k, phrases in staged.items():
         line = tracks[k]
         base = Curve(list(line.items())) if line else lambda f: rest(k)
@@ -299,10 +300,44 @@ def blocking(role, source, n, readings=(), windows=()):
                     mid = np.array([81.0, 55.0, 0.0])
                     line.setdefault(f, start + (mid - start) * strength)
 
+                def silhouette(start, end, reverse=False):
+                    # Shape the lift in quarters of its own action time.
+                    # Carry the elbow side past the lens before settling. Keep
+                    # authored breakdowns, linear interpolation and any handles.
+                    span = end - start
+                    planned = authored.get(k, set())
+                    if (
+                        span < 6
+                        or any(start <= f <= end for f in planned)
+                        or k in actor.get("linear", [])
+                        or k in actor.get("tangents", {})
+                    ):
+                        return False
+                    for u, goal, deriv in (
+                        (0.25, (9, 17, 0), None),
+                        (0.5, (61, 41, 0), (295, 48, 0)),
+                        (0.75, (129, 39, 0), (128, -65, 0)),
+                    ):
+                        f = start + round((1 - u if reverse else u) * span)
+                        if f in line:
+                            continue
+                        initial = base(f)
+                        line[f] = initial + (np.asarray(goal, dtype=float) - initial) * strength
+                        if deriv:
+                            slope = np.asarray(deriv) * (strength / span) * (-1 if reverse else 1)
+                            extra_handles[k][str(f)] = {"in": emit(slope), "out": emit(slope)}
+                    return True
+
                 if hit - a >= 7:
-                    sweep(a + round((hit - a) * 0.74))
+                    start = a + max(2, round((hit - a) * 0.4)) if anticipate else a
+                    if not silhouette(start, hit):
+                        sweep(a + round((hit - a) * 0.74))
                 if b - hold >= 8:
-                    sweep(hold + round((b - hold) * 0.44))
+                    end_hold = (
+                        hold + max(1, round(0.20 * (b - hold))) if follow and hold == hit else hold
+                    )
+                    if not silhouette(end_hold, b, True):
+                        sweep(hold + round((b - hold) * 0.44))
             add(hit, strength)
             if hold > hit:
                 held = line[hit]
@@ -347,6 +382,8 @@ def blocking(role, source, n, readings=(), windows=()):
     for k, line in tracks.items():
         for f, v in line.items():
             out[str(f)][k] = emit(v)
+    for name, handles in extra_handles.items():
+        actor.setdefault("tangents", {}).setdefault(name, {}).update(handles)
     actor["keys"] = dict(sorted(out.items(), key=lambda q: int(q[0])))
     if not any(k in actor for k in ("plants", "flights", "stride", "feet")) and not any(
         k == "travel" or "_leg" in k or k.endswith(("_knee", "_clearance")) for k in tracks

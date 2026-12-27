@@ -300,7 +300,7 @@ def make_prop(label, p, d, t, objects):
     return obj
 
 
-def validate(sc, t, objects, props):
+def validate(sc, t, objects, props, *, diagnostic=False):
     largest = 0.0
     surfaces = {r: native_surfaces(bases) for r, bases in objects.items()}
     for i in range(t.n):
@@ -394,7 +394,9 @@ def validate(sc, t, objects, props):
         return body, {key: (np.array(props[key].matrix_world), radii[key]) for key in spheres}
 
     world = sample(t.data.get("checks", []), 1, t.n, evaluated)
-    require(world)
+    if not diagnostic:
+        require(world)
+    # An inspection pass must be able to show the fault. Never use it to export.
     sc.frame_set(1)
     return {
         **({"world": world} if world else {}),
@@ -435,7 +437,7 @@ def save_view(sc, arms):
     sc.frame_set(1)
 
 
-def build(folder, width, samples):
+def build(folder, width, samples, *, diagnostic=False):
     if not bpy.app.background:
         raise RuntimeError("Use a fresh Blender background process")
     sc = bpy.context.scene
@@ -479,7 +481,7 @@ def build(folder, width, samples):
     for f, title, value, who in t.events:
         sc.timeline_markers.new(title, frame=f)
     bpy.context.view_layer.update()
-    stats = validate(sc, t, objects, props)
+    stats = validate(sc, t, objects, props, diagnostic=diagnostic)
     save_view(sc, arms)
     write(folder / "blender.json", stats)
     bpy.context.preferences.filepaths.save_version = 0

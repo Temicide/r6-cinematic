@@ -31,6 +31,8 @@ Find the reference, actual rig, relevant game controller and any existing animat
 
 **Choose the scene route before fitting a single actor.** For a close-up, inset, prop shot, multiple performers or a continuous action across cuts, read [scene direction](references/scene.md). Watch the full source, assign each actor and object, then prepare `--scene` yourself. Keep visible evidence, occluded joints and original acting distinct. Check the user's latest action, side, facing, ownership and contact decisions through the whole interval on played frames. If an automatic pass loses the torso, inspect the missing range and continue with scene direction. Preserve the source clock and the best existing take.
 
+**Compare the played cast before delivery.** Use the [scene review](references/scene-review.md) for a directed take. Watch the whole reference and playback at speed. Inspect consecutive frames, profile and overhead around each disputed beat. Identify unreliable evidence and protect trusted poses, supports, intentional holds, camera and cues. Correct only the wrong action or curves. Replay the same windows and keep a revision only if the acting improves and physical checks hold. Return to the best take on a regression.
+
 This public version supports human and drawn references, authored animation and measured transform recordings. It has no R6 video reader. Do not look for extra R6 weights or merge older asset folders.
 
 For human video, anime or a storyboard, read [reference blocking](references/blocking.md) and use the measured path first. Set `R` to this skill's `scripts/r6.py`. From a fresh study containing the agreed `STORY.md` run the following.

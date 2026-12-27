@@ -108,6 +108,10 @@ def direct(opts, classic=False):
         raise ValueError("Choose a new review folder outside the source")
     if getattr(opts, "beats", None) and not getattr(opts, "watch", False):
         raise ValueError("Use --beats with --watch")
+    if (folder / "observations/scene.json").is_file():
+        from scene_review import direct_scene
+
+        return direct_scene(opts, folder, dest, classic)
     p = load(folder, classic)
     src = token(p)
     info = read(folder / "observations/points.json")

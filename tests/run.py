@@ -2069,6 +2069,71 @@ assert s.camera.get('r6_shot')==1
         self.assertEqual(qa["betweenPropChecks"], 90)
         self.assertLess(qa["maxPropDifference"], 0.00025)
 
+    @unittest.skipUnless(BLENDER, "add --blender to exercise cast review")
+    def test_blender_cast_comparison(self):
+        """A generated clock and geometry test. It makes no aesthetic judgement."""
+        from reference_checks import guide
+        from scene_checks import script
+        from reel_checks import note
+
+        root = self.work
+        guide(root)
+        d = script()
+        d.pop("tracks")
+        d["actors"]["Visitor"]["keys"].update(
+            {"5": {"right_arm": [12, 10, 0]}, "8": {"right_arm": [50, 20, 0]}}
+        )
+        (root / "scene.json").write_text(json.dumps(d))
+        invoke(root, "block", ".", "--scene", "scene.json")
+
+        def view(label, *args):
+            invoke(root, "direct", "blocked", "--watch", "--out", label, *args)
+            return load(root / label / "report.json")
+
+        a = view("initial", "--beats", "1-2", "3-4", "5-8")
+        self.assertEqual(a["draft"]["samples"], 29)
+        self.assertTrue((root / "initial/watch/realtime.mp4").is_file())
+        rows = invoke(
+            root, "poses", "initial", "--who", "Visitor", "--first", 5, "--last", 8, "--quarters"
+        )
+        self.assertEqual(len(rows.splitlines()), 13)
+        request = note()
+        request.update(watch=a["watch"], source=a["source"])
+        request["visual"]["anchors"] = [1, 5, 8]
+        request["changes"] = [
+            {
+                "who": "Visitor",
+                "channel": "right_arm",
+                "from": 5,
+                "to": 8,
+                "keys": {"7": [44, 19, 0]},
+                "reason": "Test the passing pose.",
+            }
+        ]
+        (root / "edit.json").write_text(json.dumps(request))
+        b = view("compare", "--review", "initial", "--plan", "edit.json")
+        self.assertEqual(list(b["changed"]), ["Visitor.right_arm"])
+        self.assertEqual(b["rejected"], [])
+        decision = dict(
+            source=b["source"],
+            watch=b["watch"],
+            comparison=(root / "compare/receipt.txt").read_text().strip(),
+            choice="revision",
+            at_speed="Fixture clock.",
+            sequence="Test frame seven.",
+            alternate="Check other views.",
+            verdict="Exercise the keep path.",
+        )
+        (root / "decision.json").write_text(json.dumps(decision))
+        final = view("final", "--review", "compare", "--decision", "decision.json")
+        self.assertEqual(final["kept"], "revision")
+        self.assertTrue((root / "final/take/best.blend").is_file())
+        new = load(root / "final/take/motion.json")
+        self.assertEqual(new["actors"]["Visitor"]["keys"]["7"]["right_arm"], [44, 19, 0])
+        new["events"] = {"7": ["Changed"]}
+        (root / "final/take/motion.json").write_text(json.dumps(new))
+        invoke(root, "direct", "final/take", "--watch", "--out", "wrong", fail="direction changed")
+
     @unittest.skipUnless(BLENDER, "add --blender to edit the grips and body")
     def test_blender_grip_and_planted_edit(self):
         root = self.work
@@ -2317,6 +2382,7 @@ bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath('//../../polish.blend'))
 
 from capture_checks import CaptureTests  # noqa: F401
 from scene_checks import SceneTests  # noqa: F401
+from reel_checks import ReelTests  # noqa: F401
 from reference_checks import ReferenceTests, MovementTests, ContactTests, GatherTests, ActionTests  # noqa: F401
 
 if __name__ == "__main__":

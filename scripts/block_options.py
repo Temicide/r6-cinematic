@@ -51,6 +51,9 @@ def register(commands, ingest, portable=False):
     poses.add_argument("folder", help="Evidence folder from direct")
     poses.add_argument("--first", type=int, default=1)
     poses.add_argument("--last", type=int)
+    poses.add_argument("--who", help="Read this actor from a directed scene")
+    poses.add_argument("--take", choices=("draft", "revision"), help="Played scene to inspect")
+    poses.add_argument("--quarters", action="store_true", help="Include intermediate scene samples")
     poses.add_argument(
         "--part", choices=("right_arm", "left_arm", "right_leg", "left_leg"), nargs="+"
     )

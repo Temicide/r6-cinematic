@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,6 +14,19 @@ from scene_cues import blocking
 from scene_views import cameras, check
 import action_rules
 import story
+
+
+def contract(movie, direction):
+    """Bind the cast, clock, camera and action to the reviewed source direction.
+
+    Local actor keys and handles can change between successive passes.
+    """
+    fixed = deepcopy(movie)
+    for actor in fixed["actors"].values():
+        actor.pop("keys", None)
+        actor.pop("tangents", None)
+    content = json.dumps([direction, fixed], sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(content.encode("utf8")).hexdigest()
 
 
 def roles(data):
@@ -306,6 +320,7 @@ def solve(opts, src, dest, adapter):
         report.update(
             {
                 "source_story": hashlib.sha256(original).hexdigest(),
+                "contract": contract(movie, data),
                 "shots": board["shots"],
                 "frames": plan["frames"],
                 "fps": plan["fps"],
@@ -331,5 +346,20 @@ def solve(opts, src, dest, adapter):
         "Keep the source, intended action and actual playback side by side. Review observations/report.json."
     )
     if opts.build or getattr(opts, "fast", False) or getattr(opts, "render", False):
-        return adapter.play(dest, opts)
+        if opts.refinement != "auto" or getattr(opts, "fast", False):
+            return adapter.play(dest, opts)
+        from scene_review import initial
+
+        # A failed physical check is a reason to inspect the pictures.
+        # A diagnostic pass can never turn the original failure into success.
+        try:
+            code = adapter.play(dest, opts)
+        except (RuntimeError, ValueError, SystemExit):
+            try:
+                initial(dest, adapter.CLASSIC)
+            except (RuntimeError, OSError, ValueError) as exc:
+                print("Scene review unavailable.", exc)
+            raise
+        initial(dest, adapter.CLASSIC)
+        return code
     return 0
