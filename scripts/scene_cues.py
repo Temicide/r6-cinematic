@@ -33,7 +33,7 @@ def action_targets(action, side):
     if action == "brace":
         return pose(1.72, 13, 0, (29, 17), (35, 15), (0, 2), 0.07, -0.08, 2)
     if action == "duck":
-        return pose(1.52, 45, 7, (47, 16), (21, 21), (-13, -14), -0.09, -0.2, 10)
+        return pose(1.52, 45, 7, (47, 16), (21, 21), (-13, -14), -0.09, -0.45, 10)
     if action == "dodge":
         return pose(1.73, 11, -13, (-13, 15), (35, 11), (-18, 0), 0.21, 0.035, -18)
     if action == "reach":
@@ -81,7 +81,7 @@ def emit(v):
 
 def walk(path, n):
     """Place alternating contacts on a straight travel path. Both feet settle at the destination."""
-    fields(path, "from to by first steps lift", "walk")
+    fields(path, "from to by first steps lift settle", "walk")
     a, b = span(path, n, "walk")
     end = vector(path.get("by"), 2, "walk.by")
     length = float(np.linalg.norm(end))
@@ -155,7 +155,13 @@ def walk(path, n):
         right_arm=[5, 6, 0],
         left_arm=[2, 6, 0],
     )
-    return {"steps": steps, "lift": path.get("lift", 0.165), "sweep": 9}, rows
+    stride = {"steps": steps, "lift": path.get("lift", 0.165), "sweep": 9}
+    # When both feet have arrived, let the hips travel over a planted stance.
+    # A zero interval requests continuing heel/toe rolls after the last step.
+    settle = integer(path.get("settle", min(4, n - b)), "walk.settle", 0, n - b)
+    if settle:
+        stride["settle"] = settle
+    return stride, rows
 
 
 def blocking(role, source, n, readings=(), windows=()):

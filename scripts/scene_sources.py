@@ -58,7 +58,7 @@ def parse_marks(data, shots, actors, props, n, paths):
         raise ValueError("marks is a list of role-specific observations")
     known = set()
     for row in data:
-        fields(row, "frame who box head_box seen hidden inferred read", "scene mark")
+        fields(row, "frame who box head_box body_box seen hidden inferred read", "scene mark")
         f = integer(row.get("frame"), "frame", 1, n)
         if f not in paths:
             raise ValueError(f"F{f} needs a real source frame or a timed panel")
@@ -86,14 +86,18 @@ def parse_marks(data, shots, actors, props, n, paths):
             raise ValueError("Use distinct anatomical names for hidden points")
         if set(seen) & (set(hide) | set(est)):
             raise ValueError("A landmark cannot be visible and hidden or inferred at once")
-        if kind in ("out", "hidden") and (seen or "box" in row or "head_box" in row):
+        if kind in ("out", "hidden") and (
+            seen or "box" in row or "head_box" in row or "body_box" in row
+        ):
             raise ValueError(f"{who} is {kind} at F{f}. Update the shot before using visible marks")
         if "head_box" in row and who not in actors:
             raise ValueError("A prop has no head box")
-        for key in ("box", "head_box"):
+        if "body_box" in row and (who not in actors or kind != "body"):
+            raise ValueError("Use body_box only for the full silhouette of an actor marked body")
+        for key in ("box", "head_box", "body_box"):
             if key in row:
                 region(row[key], key)
-        if not any((seen, hide, est, "box" in row, "head_box" in row)):
+        if not any((seen, hide, est, "box" in row, "head_box" in row, "body_box" in row)):
             raise ValueError("Supply visible points, a measured box, or mark a missing landmark")
         for key, coord in seen.items():
             if not isinstance(coord, list) or len(coord) not in (2, 3):

@@ -19,6 +19,75 @@ from timing import integer
 from watch_views import encode, read_frame, label, still
 
 
+def story_ticks(root, shots):
+    """Align only explicit, agreed drawing numbers. A story range need not be a cut."""
+    import re
+    import story
+
+    try:
+        body = story.require(root, required=False)
+    except ValueError:
+        # Source analysis can precede agreement. Blocking still checks the story independently.
+        return
+    if not body:
+        return
+    # Do not copy comments, decision text or the agreement response. Only
+    # carry a standalone shot direction with exact matching bounds.
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    token = re.compile(r"(?<!\w)F(\d{1,7})(?!\w)(?:\s*(?:–|—|-|to)\s*F?(\d{1,7})(?!\w))?", re.I)
+    ticks = set()
+    phrases = {}
+    for line in body.splitlines():
+        line = line.lstrip(" \t-*•")
+        for hit in token.finditer(line):
+            start = int(hit[1])
+            end = int(hit[2] or start)
+            if not 1 <= start <= end <= shots[-1]["end"]:
+                continue
+            ticks.update([start, end])
+            if hit.start() or not hit[2]:
+                continue
+            phrase = line[hit.end() :].lstrip(" \t.:–—-")
+            if 0 < len(phrase) <= 1800:
+                phrases.setdefault((start, end), []).append(phrase)
+    for shot in shots:
+        a, b = shot["frame"], shot["end"]
+        shot["story_frames"] = sorted(f for f in ticks if a <= f <= b)
+        lines = phrases.get((a, b), [])
+        if len(lines) == 1:
+            shot["direction"] = lines[0]
+
+
+def direction(shots, seed):
+    """An editable starting point for the animator. No detector guess becomes a role or beat."""
+    from copy import deepcopy
+
+    board = deepcopy(seed) if seed is not None else {}
+    for key in ("actors", "props"):
+        board.setdefault(key, {})
+    for key in ("marks", "beats"):
+        board.setdefault(key, [])
+    original = {s["frame"]: s for s in board.get("shots", [])}
+    result = []
+    for shot in shots:
+        f = shot["frame"]
+        row = original.get(f, dict(frame=f, cast={}))
+        if "direction" in shot:
+            row.setdefault("read", shot["direction"])
+        if "keys" not in row:
+            row.setdefault("aim", {})
+        result.append(row)
+    board["shots"] = result
+    return board
+
+
+def recovery(folder, out, cuts, n):
+    """Save the same source-clock starting point when a single-body attempt misses a shot."""
+    shots = partition(n, sorted({1, *cuts}), [])
+    story_ticks(folder, shots)
+    write(out / "direction.json", direction(shots, None))
+
+
 def metadata(root):
     if (root / "study.json").is_file():
         guide = read(local(root, "study.json"))
@@ -324,7 +393,7 @@ def describe(rows, shot, subjects, fps):
         beats=sorted(beats),
         camera=bg,
     )
-    review = [a, b, (a + b) // 2, *beats[:2]]
+    review = [a, b, (a + b) // 2, *beats[:2], *shot.get("story_frames", [])]
     for first, last in sorted(holds, key=lambda p: p[0] - p[1])[:2]:
         if last - first >= 2:
             review.extend([first, last])
@@ -355,6 +424,9 @@ def media(folder, paths, rows, shots, subjects, fps, movie):
         + title
         + "</h1><p>Inspect the unmarked reference first. A star marks a supplied box. Question marks denote estimates. Red overlaps need a second look. A missing box leaves the subject unresolved. Tags describe crops and never assign an action or a contact.</p>",
     ]
+    page.append(
+        '<p>Use <a style="color:#78d7c7" href="direction.json">direction.json</a> as a working copy. Read the story and confirm the cast, action and camera for each shot. Only a written story range that matches a shot exactly can supply its reading.</p>'
+    )
     if movie:
 
         def paired(f):
@@ -371,6 +443,12 @@ def media(folder, paths, rows, shots, subjects, fps, movie):
         header = f"{a}–{b} · {s['proposal']}?"
         page.append("<h2>" + html.escape(header) + "</h2>")
         page.append("<p>Check " + html.escape(", ".join("F" + str(f) for f in views)) + ".</p>")
+        if "direction" in s:
+            page.append("<p>Story · " + html.escape(s["direction"]) + "</p>")
+        if s.get("story_frames"):
+            page.append(
+                "<p>Story timing · " + ", ".join(f"F{f}" for f in s["story_frames"]) + "</p>"
+            )
         measured = s["camera"]
         if b > a:
             text = f"Background motion measured on {measured['measured']} of {b - a} transitions."
@@ -440,6 +518,8 @@ def inspect_source(opts):
         raise ValueError("Choose a fresh breakdown folder outside the reference frames")
     paths = {f: local(root, f"ref/{f:04d}.jpg") for f in range(1, n + 1)}
     inputs = [local(root, which), *paths.values()]
+    if (root / "STORY.md").is_file() and not (root / "STORY.md").is_symlink():
+        inputs.append(root / "STORY.md")
     if opts.seeds:
         inputs.append(Path(opts.seeds).resolve(strict=True))
     token = stamp(inputs)
@@ -450,6 +530,7 @@ def inspect_source(opts):
         opts.every if opts.every is not None else min(n, max(1, round(fps / 7))), "every", 1, n
     )
     shots, tracks, subjects = seeded(paths, fps, detected, seed)
+    story_ticks(root, shots)
     cuts = [s["frame"] for s in shots]
     readers = Readers(opts.readers == "auto")
     rows = scan(paths, cuts, readers, every, tracks)
@@ -464,6 +545,7 @@ def inspect_source(opts):
         out = Path(tmp) / "source"
         out.mkdir()
         media(out, paths, rows, shots, subjects, fps, opts.movie)
+        write(out / "direction.json", direction(shots, seed))
         with (out / "frames.jsonl").open("x") as f:
             for row in rows.values():
                 f.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
@@ -490,7 +572,7 @@ def inspect_source(opts):
     for s in shots[:12]:
         print(f"F{s['frame']}-{s['end']}  {s['proposal']}?  Check transitions {s['beats'][:6]}")
     print(
-        "Confirm which actor and object are visible before directing the action. Leave hidden joints unmeasured."
+        "Complete the working copy in direction.json. Confirm the visible actors, object and action. Leave hidden joints unmeasured."
     )
     return 0
 

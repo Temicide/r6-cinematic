@@ -35,7 +35,151 @@ def shape(t, ref, i):
     return t.poses[owner][i][part], SIZES[part] * 0.5
 
 
-def lens(t, shot):
+def visible_targets(t, shot, notes):
+    """Only the director can assign identities. The shot ledger can choose the framing group."""
+    spec = shot["aim"]
+    if not isinstance(spec, dict):
+        raise ValueError("Describe the shot aim as an object")
+    if "target" in spec:
+        return shot
+    cast = shot.get("cast", {})
+    suffix = {"body": "", "upper": ".upper", "face": ".head"}
+    refs = [r + suffix[cast[r]] for r in t.spec if cast.get(r) in suffix]
+    if not refs:
+        refs = [r for r in t.props if cast.get(r) == "detail"]
+    if not refs:
+        raise ValueError(f"F{shot['frame']} needs an explicit aim target or measured camera keys")
+    if notes is not None:
+        notes.append(
+            f"F{shot['frame']} frames {', '.join(refs)} from the visible cast. "
+            "Check partial entrances, cutaways and objects at the edges."
+        )
+    return dict(shot, aim=dict(spec, target=refs))
+
+
+def outline(t, ref, i):
+    """Approximate the stock round head and use the native part sizes everywhere else."""
+    from framing import bounds
+
+    if ref in t.spec:
+        return np.vstack([outline(t, ref + "." + p, i) for p in PARTS])
+    if not ref.endswith(".head"):
+        return bounds(t, ref, i)
+    m, half = shape(t, ref, i)
+    phi = np.linspace(0, 2 * math.pi, 32, endpoint=False)
+    ring = np.column_stack([np.cos(phi), np.sin(phi), np.zeros(len(phi))])
+    surface = np.vstack(
+        [
+            radius * ring + [0, 0, sign * z]
+            for z, radius in [(1, 0.70), (0.88, 0.94), (0.68, 1)]
+            for sign in (-1, 1)
+        ]
+    )
+    return m[:3, 3] + (surface * half) @ m[:3, :3].T
+
+
+def measures(t, shot, marks):
+    """Complete axes of a silhouette or a visible anatomical segment. Ignore loose crops."""
+    refs = shot["aim"]["target"]
+    if isinstance(refs, str):
+        refs = [refs]
+    for mark in marks:
+        f = mark["frame"]
+        if not shot["frame"] <= f <= shot["end"]:
+            continue
+        who = mark["who"]
+        seen = mark.get("seen", {})
+        if who in t.props:
+            if who not in refs or "box" not in mark:
+                continue
+            ref, box = who, mark["box"]
+        elif who in refs and "body_box" in mark:
+            ref, box = who, mark["body_box"]
+        elif "head_box" in mark and {who, who + ".upper", who + ".head"}.intersection(refs):
+            ref, box = who + ".head", mark["head_box"]
+        elif {"hip", "neck"} <= set(seen) and {who, who + ".torso", who + ".upper"}.intersection(
+            refs
+        ):
+            pix = (np.asarray(seen["neck"][:2]) - seen["hip"][:2]) * [t.aspect, 1]
+            length = float(np.linalg.norm(pix))
+            if length >= 0.06:
+                body = t.poses[who][f - 1]["torso"]
+                points = body[:3, 3] + np.outer([-1.0, 1.0], body[:3, 2])
+                yield f, points, None, length
+            continue
+        else:
+            continue
+        lo, hi = np.asarray(box).reshape(2, 2)
+        axes = (lo > 0.002) & (hi < 0.998) & ((hi - lo) * [t.aspect, 1] >= 0.06)
+        if any(axes):
+            yield f, outline(t, ref, f - 1), axes, (hi - lo)[axes]
+
+
+def measure_height(t, shot, build, prior, marks, notes):
+    """Choose one distance for the shot. Keep authored dolly, pan, field of view and poses."""
+    from take import series
+
+    start, end = shot["frame"], shot["end"]
+    if "tangents" in shot or shot.get("fit"):
+        raise ValueError(
+            "Use a measured height without custom camera tangents or a second automatic fit"
+        )
+    rows = list(measures(t, shot, marks))
+    if not rows:
+        raise ValueError(
+            f"F{start} has no measurable span. Mark one uncropped head_box, body_box or prop "
+            "axis, or a visible neck and hip. Otherwise choose a height in studs."
+        )
+
+    def residual(h):
+        path = series(build(h), end, 8, "aim", shot.get("linear", False))
+        offsets = defaultdict(list)
+        for f, points, axes, desired in rows:
+            view, fov = camera(path(f))
+            uv = project(view, fov, t.aspect, points)
+            if uv[:, 2].min() <= 0.05:
+                return math.inf, math.inf
+            span = np.ptp(uv[:, :2], axis=0)
+            value = np.linalg.norm(span * [t.aspect, 1]) if axes is None else span[axes]
+            offsets[f].append(float(np.mean(np.log(np.maximum(value, 1e-8) / desired))))
+        errors = [float(np.median(v)) for v in offsets.values()]
+        return float(np.median(errors)), float(np.max(np.abs(errors)))
+
+    aim = shot["aim"]
+    gain = 2 * math.tan(math.radians(number(aim.get("fov", 34), "fov") / 2))
+    shift = min(0.0, number(aim.get("dolly", 0.0), "dolly"))
+    lo = max(0.25, prior * 0.17, (0.11 - shift) * gain)
+    hi = min(1000.0, prior * 5)
+    if lo >= hi or residual(lo)[0] < -0.02 or residual(hi)[0] > 0.02:
+        raise ValueError(
+            f"F{start} scale is outside the safe range. Check the target, depth and crop."
+        )
+    for _ in range(15):
+        mid = math.sqrt(lo * hi)
+        if residual(mid)[0] > 0:
+            lo = mid
+        else:
+            hi = mid
+    bias, peak = residual(hi)
+    if not math.isfinite(peak) or abs(bias) > 0.04:
+        raise ValueError(
+            f"F{start} cannot recover the frame height safely. Check crossings and depth."
+        )
+    if notes is not None:
+        notes.append(
+            f"F{start}–{end} measured picture height {hi:.3f} studs from "
+            f"{len(set(row[0] for row in rows))} drawings. "
+            + (
+                "Spans disagree by over 15%. Check for a zoom or bad mark. "
+                if peak > math.log(1.15)
+                else ""
+            )
+            + "Check the actual silhouettes, crop and depth in playback."
+        )
+    return hi
+
+
+def lens(t, shot, marks=(), notes=None):
     """Recover sparse start and end keys from a framing instruction, including an off-centre composition."""
     first, last = shot["frame"], shot["end"]
     spec = shot["aim"]
@@ -75,36 +219,42 @@ def lens(t, shot):
         targets.append((points.max(0) + points.min(0)) / 2)
         extents.append(np.ptp(points, axis=0))
     # A fitted lens may expand for the whole shot. A face or inset may intentionally fill and crop it.
-    scale = value(
-        "height", max(max(e[2], np.linalg.norm(e[:2]) / t.aspect) for e in extents) * 1.35
-    )
+    prior = max(max(e[2], np.linalg.norm(e[:2]) / t.aspect) for e in extents) * 1.35
+    centre = np.mean(targets, axis=0)
+
+    def build(scale):
+        keys = {}
+        hop = 1 if lock else max(2, round(t.fps * 0.25))
+        times = {first, last}
+        if follow:
+            times.update(range(first, last + 1, hop))
+        if value("pan"):
+            times.update(range(first, last + 1, max(1, math.ceil((last - first) / 12))))
+        for f in sorted(times):
+            u = (f - first) / max(1, last - first)
+            yaw = math.radians(value("yaw") + u * value("pan"))
+            p = math.radians(pitch)
+            back = np.array([math.sin(yaw) * math.cos(p), math.cos(yaw) * math.cos(p), math.sin(p)])
+            view, _ = camera(np.r_[back, 0.0, 0.0, 0.0, fov, value("roll")])
+            window = targets[max(0, f - first - hop // 2) : f - first + 1 + hop // 2]
+            focus = centre * (1 - follow) + np.mean(window, axis=0) * follow
+            depth = scale / (2 * math.tan(math.radians(0.5 * fov))) + value("dolly") * u
+            if depth <= 0.1:
+                raise ValueError("Dolly moves through the subject")
+            field = 2 * depth * math.tan(math.radians(0.5 * fov))
+            dx = (anchor[0] - 0.5) * t.aspect * field
+            dy = (0.5 - anchor[1]) * field
+            focus = focus - view[:3, 0] * dx - view[:3, 1] * dy
+            keys[str(f)] = np.r_[focus + depth * back, focus, fov, value("roll")].round(7).tolist()
+        return keys
+
+    if spec.get("height") == "measure":
+        scale = measure_height(t, shot, build, prior, marks, notes)
+    else:
+        scale = value("height", prior)
     if not 0.25 <= scale <= 1000:
         raise ValueError("Specify the picture height in studs at the subject")
-    centre = np.mean(targets, axis=0)
-    keys = {}
-    hop = 1 if lock else max(2, round(t.fps * 0.25))
-    times = {first, last}
-    if follow:
-        times.update(range(first, last + 1, hop))
-    if value("pan"):
-        times.update(range(first, last + 1, max(1, math.ceil((last - first) / 12))))
-    for f in sorted(times):
-        u = (f - first) / max(1, last - first)
-        yaw = math.radians(value("yaw") + u * value("pan"))
-        p = math.radians(pitch)
-        back = np.array([math.sin(yaw) * math.cos(p), math.cos(yaw) * math.cos(p), math.sin(p)])
-        view, _ = camera(np.r_[back, 0.0, 0.0, 0.0, fov, value("roll")])
-        window = targets[max(0, f - first - hop // 2) : f - first + 1 + hop // 2]
-        focus = centre * (1 - follow) + np.mean(window, axis=0) * follow
-        depth = scale / (2 * math.tan(math.radians(0.5 * fov))) + value("dolly") * u
-        if depth <= 0.1:
-            raise ValueError("Dolly moves through the subject")
-        field = 2 * depth * math.tan(math.radians(0.5 * fov))
-        dx = (anchor[0] - 0.5) * t.aspect * field
-        dy = (0.5 - anchor[1]) * field
-        focus = focus - view[:3, 0] * dx - view[:3, 1] * dy
-        keys[str(f)] = np.r_[focus + depth * back, focus, fov, value("roll")].round(7).tolist()
-    return keys
+    return build(scale)
 
 
 def measured_aim(t, shot, keys, marks, notes):
@@ -128,7 +278,7 @@ def measured_aim(t, shot, keys, marks, notes):
             continue
         name = mark["who"]
         seen = mark.get("seen", {})
-        box = None
+        box = extent = None
         if name in t.props and name in refs:
             ref = name
             if "centre" in seen:
@@ -137,6 +287,9 @@ def measured_aim(t, shot, keys, marks, notes):
                 box = mark["box"]
             else:
                 continue
+        elif name in refs and "body_box" in mark:
+            box = mark["body_box"]
+            extent = outline(t, name, f - 1)
         elif (
             name + ".head" in refs or name in refs or name + ".upper" in refs
         ) and "head_box" in mark:
@@ -156,6 +309,11 @@ def measured_aim(t, shot, keys, marks, notes):
             # A cropped edge cannot determine the centre on that axis.
             desired[(lo <= 0) | (hi >= 1)] = np.nan
         view, fov = camera(path(f))
+        if extent is not None:
+            uv = project(view, fov, t.aspect, extent)
+            if uv[:, 2].min() > 0.05:
+                errors[f].append(desired - 0.5 * (uv[:, :2].min(0) + uv[:, :2].max(0)))
+            continue
         xy = project(view, fov, t.aspect, t.pose(ref, f - 1, endpoint=False))
         if xy[2] > 0.05:
             errors[f].append(desired - xy[:2])
@@ -168,7 +326,7 @@ def measured_aim(t, shot, keys, marks, notes):
                 parts.append(float(np.median(observed)))
     if not any(axes):
         raise ValueError(
-            f"F{start} has no usable aim marks. Measure a visible head_box, prop centre, "
+            f"F{start} has no usable aim marks. Measure a visible head_box, body_box, prop centre, "
             "or both neck and hip for the aimed subject in this shot."
         )
     shift = np.array([np.median(a) if a else 0.0 for a in axes])
@@ -201,7 +359,8 @@ def cameras(t, shots, marks=(), notes=None):
             if k in ("frame", "label", "keys", "fit", "margin", "linear", "tangents")
         }
         if "aim" in shot:
-            keys = lens(t, shot)
+            shot = visible_targets(t, shot, notes)
+            keys = lens(t, shot, marks, notes)
             if "match" in shot["aim"]:
                 keys = measured_aim(t, shot, keys, marks, notes)
             item["keys"] = keys
@@ -356,3 +515,36 @@ def check(t, rules):
             }
         )
     return summaries
+
+
+def shoulder_overlap(t, role, part, i):
+    """Projected arm and chest overlap at torso depth in studs, or None outside the view."""
+    from space import angle, corners, point
+
+    body = t.poses[role][i]
+    chest, limb = body["torso"], body[part]
+    if angle(chest, limb) <= 12:
+        return None
+    cam, fov = t.camera[i]
+    upper = project(cam, fov, t.aspect, point(limb, (0, 0, 1)))
+    if upper[2] <= 0.05 or (upper[:2] <= 0).any() or (upper[:2] >= 1).any():
+        return None
+    shapes = []
+    for k in ("torso", part):
+        uv = project(cam, fov, t.aspect, corners(body[k], SIZES[k]))
+        if uv[:, 2].min() <= 0.05 or (uv[:, :2].max(0) <= 0).any() or (uv[:, :2].min(0) >= 1).any():
+            return None
+        shapes.append(uv[:, :2] * [t.aspect, 1])
+    # The outline of a projected cuboid consists of a subset of its twelve edges.
+    a, b = shapes
+    u, v = np.where(np.triu((SIGN[:, None] != SIGN).sum(2) == 1, 1))
+    edges = np.vstack([a[u] - a[v], b[u] - b[v]])
+    axes = edges[:, ::-1] * [1, -1]
+    norm = np.linalg.norm(axes, axis=1)
+    axes = axes[norm > 1.0e-8] / norm[norm > 1.0e-8, None]
+    if len(axes) < 2:
+        return None
+    s, p = a @ axes.T, b @ axes.T
+    overlap = min((s.max(0) - p.min(0)).min(), (p.max(0) - s.min(0)).min())
+    depth = np.dot(cam[:3, 3] - chest[:3, 3], cam[:3, 2])
+    return float(overlap * 2 * depth * math.tan(math.radians(fov) / 2))

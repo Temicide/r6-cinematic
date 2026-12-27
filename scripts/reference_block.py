@@ -625,6 +625,18 @@ def solve(opts):
                 i += 1
             evidence.rename(where)
             print("Review the failed observations in", where)
+            if plan["clip"] and not opts.recording and len(observed) < n:
+                from shot_review import recovery
+
+                try:
+                    recovery(src, where, cuts, n)
+                    print(
+                        "For a close-up, cast change or object insert, complete",
+                        where / "direction.json",
+                        "and block with --scene.",
+                    )
+                except (OSError, ValueError) as exc:
+                    print("Check the study clock before directing the missing shot.", exc)
             raise
         write(
             evidence / "report.json",

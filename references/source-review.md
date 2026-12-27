@@ -17,6 +17,14 @@ Open `index.html`. Compare adjacent, unmarked images with the estimates undernea
 - `frames.jsonl` has one row per delivery frame. The proposal interval controls only the local detector and shape checks. Image change, named tracks and background motion run on every frame. Unread frames are distinct from examined frames with no detections.
 - Local subject detection uses available readers. `--readers off` leaves simple shape and motion tests active. No download is required for this review. A border could be scenery or a panel. A circular outline could be a light. A large eye is evidence for a detail shot. None establishes a full pose, a prop owner or a hit.
 
+## Keep the source clock
+
+Open `direction.json` beside the shot review. It is an editable start for `--scene`. Preserve the original evidence by working on a copy. The animator assigns identities, checks both sides of each cut and completes the actions. If a full-body pass stops at a close-up, check its observations directory for this file and reuse the existing source clock.
+
+An agreed story line beginning with an exact range such as `F19–26. The signal rotates in view.` can supply the shot's `read` when the range matches a single shot. A named frame elsewhere in the story adds a review cue. It does not force a cut. A seed's existing reads, marks and camera keys take precedence. Check all short inserts, dissolves and rapid changes at full speed. A fast change can be one drawing inside a pose or a cut to another subject.
+
+On an insert, check motion through the cut, direction of spin where the source shows it, ownership and any intruding sleeve at the edge. With a face in close-up, compare gaze, head angle and timing. Leave unseen joints unknown. Retain original acting only where the source gives no reliable measurement, and identify those intervals in the handoff.
+
 ## Follow the right person
 
 Use a [scene file](scene.md) or a small seed file for the second pass. Keep names stable through screen reversals. Pick well-separated, unoccluded views on both sides of any crossing. Measure tight but usable rectangles as normalized left, top, right and bottom from the upper left. Include the acting endpoints when you will trace them. Keep faces, body regions and props distinct. Write the marks yourself after seeing the actual frames.

@@ -72,7 +72,7 @@ def parse(data, plan, paths, panels):
         raise ValueError("Break the study into shots before blocking")
     starts = []
     for shot in shots:
-        fields(shot, "frame label read cast keys aim fit margin linear tangents", "shot")
+        fields(shot, "frame label read cast keys aim fit margin linear tangents beat", "shot")
         f = integer(shot.get("frame"), "frame", 1, n)
         if (not starts and f != 1) or (starts and f <= starts[-1]):
             raise ValueError("Start at F1 and list shot starts in order")
@@ -87,12 +87,23 @@ def parse(data, plan, paths, panels):
                 STATES if subject in actors else {"detail", "hidden", "out", "partial", "inset"}
             ):
                 raise ValueError(f"Check visibility for {subject} at F{f}")
+        if "beat" in shot:
+            beat = shot.pop("beat")
+            if not isinstance(beat, dict):
+                raise ValueError("A shot beat needs its own frame, who and what")
+            shot.setdefault("label", beat.get("what"))
+            shot.setdefault("read", beat.get("read"))
+            beat.setdefault("read", shot.get("read"))
+            board["beats"].append(beat)
+            shot["_beat"] = integer(beat.get("frame"), "shot beat", f, n)
         label(shot.get("label"), "shot label")
         label(shot.get("read"), "shot read")
         if ("keys" in shot) == ("aim" in shot):
             raise ValueError("Use a camera aim or measured camera keys for each shot")
     for shot, stop in zip(shots, [*starts[1:], n + 1]):
         shot["end"] = stop - 1
+        if shot.pop("_beat", shot["frame"]) >= stop:
+            raise ValueError(f"Keep the inline beat inside its shot, before F{stop}")
     if plan["clip"] and set(starts) != {1, *plan["cuts"]}:
         label(board.get("cut_note"), "Explain any change to the detected cuts in cut_note")
     board["marks"] = observations_by_role(board, shots, actors, props, n, paths)
@@ -128,6 +139,7 @@ def parse(data, plan, paths, panels):
             raise ValueError(
                 "Measure a panel beat on its actual delivery frame. Put original breakdowns in cues."
             )
+    board["beats"].sort(key=lambda row: row["frame"])
     for s in shots:
         if not any(s["frame"] <= b["frame"] <= s["end"] for b in board["beats"]):
             raise ValueError(f"Name the action or object that reads in the shot at F{s['frame']}")
@@ -148,6 +160,7 @@ def direction_notes(board, clip):
         for row in board["marks"]:
             if (
                 "head_box" in row
+                or "body_box" in row
                 or (row["who"] in board["props"] and "box" in row)
                 or {"hip", "neck"} <= set(row.get("seen", {}))
             ):
@@ -157,7 +170,7 @@ def direction_notes(board, clip):
             if not any(start <= f <= end for f in measured):
                 notes.append(
                     f"F{start}–{end} lacks a lens measurement. A tracking box can cover just a shirt. "
-                    "Measure a visible head_box, a prop box or neck and hip on one drawing."
+                    "Measure a visible head_box, body_box, prop box or neck and hip on one drawing."
                 )
     # With no earlier control, a late value can define the whole lead-in.
     # Preserve the authored curve and tell the animator where it begins.
@@ -355,6 +368,8 @@ def solve(opts, src, dest, adapter):
         movie, t, used = prepare_movie(plan, board, streams, notes, adapter.CLASSIC)
         from trace_arm import adapt
 
+        if opts.refinement == "auto":
+            movie, t = seat_generated_arms(movie, t, board, notes)
         attempts = []
         if opts.refinement == "auto" and board["tracks"]:
             movie, t, attempts = adapt(
@@ -428,3 +443,112 @@ def solve(opts, src, dest, adapter):
         initial(dest, adapter.CLASSIC)
         return code
     return 0
+
+
+def seat_generated_arms(movie, take, board, notes):
+    """Correct a thin shoulder silhouette on a free transition of an unmeasured cue."""
+    import numpy as np
+    from scene_views import shoulder_overlap
+    from space import ARMS, SIZES, gap
+
+    # A prop or a trace may depend on the exact hand path. Keep those for visual review.
+    if (
+        board.get("contacts")
+        or board.get("tracks")
+        or any(
+            p.get("owner") or p.get("attach") or p.get("mount") or p.get("holds")
+            for p in board.get("props", {}).values()
+        )
+    ):
+        return movie, take
+    protected = set(board.get("pins", [])) | {b["frame"] for b in board["beats"]}
+    protected.update(s["frame"] for s in board["shots"])
+    padding = max(2, round(0.15 * take.fps))
+    candidate, proposals = deepcopy(movie), []
+    for role, spec in board["actors"].items():
+        marked = protected | {m["frame"] for m in board.get("marks", []) if m["who"] == role}
+        for part in ARMS:
+            side = part.split("_")[0]
+            shift = part + "_shift"
+            controls = {part, shift, side + "_elbow", side + "_clearance"}
+            if any(controls.intersection(row) for row in spec.get("keys", {}).values()):
+                continue
+            if any(controls.intersection(spec.get(k, {})) for k in ("tangents", "lag", "linear")):
+                continue
+            if any(r.get("role") == role and r.get("part") == part for r in board["checks"]):
+                continue
+            if any(shift in row for row in movie["actors"][role]["keys"].values()):
+                continue
+            if any(controls.intersection(q.get("target", {})) for q in spec.get("cues", [])):
+                continue
+            for cue in spec.get("cues", []):
+                if cue.get("action") not in (
+                    "duck",
+                    "dodge",
+                    "brace",
+                    "recoil",
+                    "land",
+                    "load",
+                    "lift",
+                    "signal",
+                ):
+                    continue
+                if part not in cue.get("channels", ARMS):
+                    continue
+                hit = cue["beat"]
+                hold = cue.get("hold", hit)
+                for a, b in ((cue["from"], hit), (hold, cue["to"])):
+                    # Keep first, last, beats, holds, measurements and cuts exactly still.
+                    if b - a < 4:
+                        continue
+                    thin = {}
+                    for f in range(a + 1, b):
+                        v = shoulder_overlap(take, role, part, f - 1)
+                        if v is not None and v < 0.12:
+                            thin[f] = v
+                    if not thin:
+                        continue
+                    first, last = min(thin), max(thin)
+                    if last - first + 1 != len(thin) or min(thin.values()) < 0.045:
+                        continue
+                    low, high = max(a, first - padding), min(b, last + padding)
+                    if first - low < 2 or high - last < 2 or any(low < f < high for f in marked):
+                        continue
+                    amount = round(min(0.11, (0.15 - min(thin.values())) * 1.2), 5)
+                    direction = 1 if side == "left" else -1
+                    keys = candidate["actors"][role]["keys"]
+                    for frame, x in ((low, 0), (first, amount), (last, amount), (high, 0)):
+                        keys.setdefault(str(frame), {})[shift] = [direction * x, 0, 0]
+                    proposals.append((role, part, low, high, thin, amount))
+    if not proposals:
+        return movie, take
+    trial = Take(candidate)
+    # The shot and all unrelated curves must stay put. The full world and visibility
+    # checks still run on this draft before it can reach playback review.
+    if any(
+        not np.array_equal(a[0], b[0]) or a[1] != b[1] for a, b in zip(take.camera, trial.camera)
+    ):
+        return movie, take
+    for role, part, low, high, thin, amount in proposals:
+        for f in range(low, high + 1):
+            before, after = take.poses[role][f - 1], trial.poses[role][f - 1]
+            new = after[part]
+            if not np.array_equal(before[part][:3, :3], new[:3, :3]):
+                return movie, take
+            if f in (low, high) and not np.array_equal(before[part], new):
+                return movie, take
+            overlap = shoulder_overlap(trial, role, part, f - 1)
+            if f in thin and (overlap is None or overlap < 0.125):
+                return movie, take
+            if gap(new, SIZES[part], after["torso"], SIZES["torso"]) < -0.36:
+                return movie, take
+    for obj, track in take.objects.items():
+        if not np.array_equal(track, trial.objects[obj]):
+            return movie, take
+    if inspect(trial, board)["issues"]:
+        return movie, take
+    for role, part, low, high, thin, amount in proposals:
+        notes.append(
+            f"Check {role}.{part} F{low + 1}–{high - 1} in the shot and side view. Moved the block inward {amount:g} studs at F{min(thin)}–{max(thin)} for a narrow shoulder join."
+        )
+    return candidate, trial

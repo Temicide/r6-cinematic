@@ -274,6 +274,121 @@ class SceneTests(unittest.TestCase):
         self.assertEqual([x["failed"] for x in checks], [[[1, 4]], [], [[1, 4]], []])
         self.assertEqual(checks[0]["blockers"], {"Fore.torso": [[1, 4]]})
 
+    def test_planted_reaction_after_forward_backward_and_side_steps(self):
+        from space import LEGS, SIZES, corners
+
+        for delta in ([0, 1.6], [0, -1.5], [1, 0], [-1, 0]):
+            for hand in ("right", "left"):
+                walk = {"from": 1, "to": 25, "by": delta}
+                duck = {
+                    "from": 22,
+                    "beat": 32,
+                    "hold": 39,
+                    "to": 47,
+                    "hand": hand,
+                    "action": "duck",
+                }
+                spec = {"walk": walk, "cues": [duck]}
+
+                def take():
+                    actor, _ = blocking("P", spec, 49)
+                    return Take(dict(name="Stop", frames=49, actors={"P": actor}, cadence="smooth"))
+
+                stopped = take()
+                walk["settle"] = 0
+                rolling = take()
+                self.assertFalse(
+                    np.allclose(
+                        stopped.poses["P"][34]["left_leg"], rolling.poses["P"][34]["left_leg"]
+                    )
+                )
+                for i, row in enumerate(stopped.poses["P"]):
+                    for part, m in row.items():
+                        if i < 25 or part not in LEGS:
+                            np.testing.assert_array_equal(m, rolling.poses["P"][i][part])
+                    if i < 28:
+                        continue
+                    ground = np.vstack([corners(row[g], SIZES[g]) for g in LEGS])
+                    floor = ground[abs(ground[:, 2]) < 1e-6]
+                    self.assertEqual(len(floor), 8)
+                    if 31 <= i <= 38:
+                        mass = (2 * row["torso"][:3, 3] + row["head"][:3, 3]) / 3
+                        self.assertTrue(np.all(mass[:2] <= floor[:, :2].max(0)))
+                        self.assertTrue(np.all(mass[:2] >= floor[:, :2].min(0)))
+                    for g in LEGS:
+                        np.testing.assert_array_equal(row[g], stopped.poses["P"][28][g])
+
+    def test_walk_rejects_unreachable_settling_window(self):
+        for value in (-1, 1.5, True, 3):
+            with self.assertRaisesRegex(ValueError, "walk.settle"):
+                blocking("P", {"walk": {"from": 1, "to": 18, "by": [1, 0], "settle": value}}, 20)
+
+    def test_shoulder_join_is_local_and_preserves_an_authored_arm(self):
+        from scene_plan import seat_generated_arms
+        from scene_views import shoulder_overlap
+        from copy import deepcopy
+
+        for hand, station in (("left", -3), ("right", 3)):
+            cue = {"action": "duck", "from": 6, "to": 35, "beat": 18, "hold": 23, "hand": hand}
+            spec = {"cues": [cue], "at": [station, 0, 0, 0]}
+            a, _ = blocking("Player", spec, 40)
+            shot = {"frame": 1, "label": "Recovery", "keys": {"1": [0, 13, 4.3, 0, 0, 2.75, 34, 0]}}
+            mv = dict(
+                name="Recovery",
+                actors={"Player": a},
+                frames=40,
+                cadence="smooth",
+                shots=[shot],
+                checks=[
+                    {
+                        "kind": "assembly",
+                        "role": "Player",
+                        "floor": 0,
+                        "against": [],
+                        "from": 1,
+                        "to": 40,
+                    }
+                ],
+            )
+            board = dict(
+                actors={"Player": spec},
+                checks=[],
+                pins=[],
+                shots=[shot],
+                beats=[],
+                marks=[],
+                props={},
+            )
+            baseline = Take(mv)
+            notes = []
+            locked = deepcopy(mv)
+            updated, t = seat_generated_arms(mv, baseline, board, notes)
+            self.assertEqual(mv, locked)
+            self.assertIsNot(updated, mv)
+            self.assertTrue(notes)
+            p = "left_arm" if hand == "right" else "right_arm"
+            n = 0
+            for i, (before, after) in enumerate(zip(baseline.poses["Player"], t.poses["Player"])):
+                uv = shoulder_overlap(baseline, "Player", p, i)
+                if uv is not None and uv < 0.12:
+                    self.assertGreaterEqual(shoulder_overlap(t, "Player", p, i), 0.125)
+                    n += 1
+                for part, m in before.items():
+                    if part != p or i + 1 in (1, 6, 18, 19, 20, 21, 22, 23, 35, 40):
+                        np.testing.assert_array_equal(m, after[part])
+                    else:
+                        np.testing.assert_array_equal(m[:3, :3], after[part][:3, :3])
+                        self.assertLess(np.linalg.norm(m[:3, 3] - after[part][:3, 3]), 0.111)
+            self.assertGreater(n, 0)
+            self.assertEqual(list(action_rules.failures(action_rules.planned(t))), [])
+            explicit = deepcopy(board)
+            explicit["actors"]["Player"]["keys"] = {"14": {p: [2, 6, 0]}}
+            self.assertIs(seat_generated_arms(mv, baseline, explicit, [])[0], mv)
+            for key in ("marks", "tracks", "contacts"):
+                evidence = deepcopy(board)
+                evidence[key] = [{"who": "Player", "frame": x} for x in range(1, 41)]
+                self.assertIs(seat_generated_arms(mv, baseline, evidence, [])[0], mv)
+
     def test_signal_shows_length_without_resizing_the_arm(self):
         data = self.direct()
         for hand in ("left", "right"):
@@ -480,6 +595,142 @@ class SceneTests(unittest.TestCase):
         for change in [dict(lock=1), dict(follow=0.5)]:
             with self.assertRaises(ValueError):
                 cameras(original, [dict(shot, aim=aim | change)])
+
+    def test_inline_beat_uses_source_clock_and_retains_declared_event(self):
+        self.data["beats"].pop(0)
+        shot = self.data["shots"][0]
+        shot.pop("label")
+        shot["beat"] = {"who": "Guide", "what": "Notice the light", "frame": 2, "event": "Notice"}
+        movie = self.direct()
+        self.assertEqual(movie["shots"][0]["label"], "Notice the light")
+        self.assertEqual([b["frame"] for b in movie["beats"]], [2, 3, 5])
+        self.assertEqual(movie["events"]["2"], ["Notice"])
+        self.assertIn(shot["read"], movie["beats"][0]["read"])
+        self.assertEqual(read(self.out / "observations/scene.json"), self.data)
+
+    def test_inline_beat_cannot_cross_a_cut(self):
+        self.data["shots"][0]["beat"] = {"who": "Guide", "what": "Notice", "frame": 3}
+        with self.assertRaisesRegex(ValueError, "inside its shot"):
+            self.direct()
+
+    def test_cast_can_compose_a_close_up_insert_and_return(self):
+        import math
+
+        for shot in self.data["shots"]:
+            shot["aim"] = dict(height="measure", match=0.075)
+        movie = self.direct()
+        heights = []
+        for shot in movie["shots"]:
+            row = np.asarray(shot["keys"][str(shot["frame"])])
+            heights.append(
+                np.linalg.norm(row[:3] - row[3:6]) * 2 * math.tan(math.radians(row[6] / 2))
+            )
+        self.assertTrue(1.4 < heights[0] < 2.0)
+        self.assertAlmostEqual(heights[1], 1.8, delta=0.025)
+        self.assertTrue(7.7 < heights[2] < 8.2)
+        notes = read(self.out / "observations/report.json")["notes"]
+        self.assertTrue(any("frames Guide.head " in row for row in notes))
+        self.assertTrue(any("frames ball " in row for row in notes))
+        self.assertTrue(any("frames Visitor " in row for row in notes))
+
+    def test_fit_preserves_lens_intent_and_uses_one_vote_per_drawing(self):
+        from scene_views import cameras
+        from space import camera, project
+        from framing import bounds
+
+        t = Take(self.relay(1))
+        a = dict(
+            target="ball",
+            pan=22,
+            lock=True,
+            pitch=17,
+            yaw=-42,
+            dolly=-0.19,
+            fov=28,
+            roll=7,
+            height=2.7,
+        )
+        shot = dict(frame=1, end=16, label="Incoming", aim=a)
+        gold = cameras(t, [shot])[0]["keys"]
+        marks = []
+        for f in [1, 6, 10, 13, 16]:
+            view, fov = camera(np.array(gold[str(f)]))
+            uv = project(view, fov, t.aspect, bounds(t, "ball", f - 1))[:, :2]
+            lo, hi = uv.min(0), uv.max(0)
+            if f == 1:
+                lo[0] = 0.0
+            if f == 6:
+                hi = lo + (hi - lo) * 0.5
+            marks.append(dict(who="ball", frame=f, box=[*lo, *hi]))
+        notes = []
+        recovered = cameras(t, [dict(shot, aim=dict(a, height="measure"))], marks, notes)[0]["keys"]
+        self.assertEqual(set(gold), set(recovered))
+        np.testing.assert_allclose(
+            list(gold.values()), list(recovered.values()), rtol=0, atol=0.001
+        )
+        self.assertTrue(any("disagree" in msg for msg in notes))
+
+    def test_loose_crops_and_inferred_points_never_size_the_picture(self):
+        from scene_views import cameras
+
+        t = Take(self.relay(1))
+        shot = dict(
+            frame=1,
+            end=16,
+            label="Reaction",
+            aim={"height": "measure"},
+            cast=dict(One="face", Two="out", ball="out"),
+        )
+        marks = [
+            dict(frame=3, who="One", head_box=[0, 0, 1, 1]),
+            dict(
+                frame=4,
+                who="One",
+                box=[0.3, 0.4, 0.5, 0.6],
+                inferred=dict(neck=[0.4, 0.2], hip=[0.4, 0.8]),
+            ),
+            dict(frame=6, who="Two", head_box=[0.2, 0.2, 0.5, 0.35]),
+        ]
+        with self.assertRaisesRegex(ValueError, "no measurable span"):
+            cameras(t, [shot], marks)
+        for state in ["out", "hidden", "partial", "inset", "detail"]:
+            with (
+                self.subTest(state=state),
+                self.assertRaisesRegex(ValueError, "explicit aim target"),
+            ):
+                cameras(t, [dict(shot, cast=dict(One=state, ball="out"))], marks)
+        face = [dict(frame=4, who="One", head_box=[0.22, 0, 0.78, 1.0])]
+        keys = cameras(t, [shot], face)
+        self.assertEqual(set(keys[0]["keys"]), {"1", "16"})
+        with self.assertRaisesRegex(ValueError, "second automatic fit"):
+            cameras(t, [dict(shot, fit=["One"])], face)
+
+    def test_measured_full_figure_is_separate_from_detector_crop(self):
+        from scene_views import cameras, outline
+        from space import camera, project
+
+        t = Take(self.relay(1))
+        shot = dict(
+            frame=1,
+            end=16,
+            label="Body",
+            cast={"One": "body"},
+            aim={"height": "measure", "match": 0.08},
+        )
+        room = dict(shot, aim={"height": 8.2, "target": "One"})
+        key = cameras(t, [room])[0]["keys"]["1"]
+        view, fov = camera(np.asarray(key))
+        uv = project(view, fov, t.aspect, outline(t, "One", 0))[:, :2]
+        delta = np.array([0.04, -0.02])
+        box = np.r_[uv.min(0) + delta, uv.max(0) + delta]
+        mark = dict(frame=1, who="One", body_box=box.tolist(), box=[0.0, 0.0, 0.22, 0.23])
+        row = cameras(t, [shot], [mark])[0]["keys"]["1"]
+        v, angle = camera(np.asarray(row))
+        check = project(v, angle, t.aspect, outline(t, "One", 0))[:, :2]
+        np.testing.assert_allclose(np.r_[check.min(0), check.max(0)], box, atol=0.004)
+        self.data["marks"][0]["body_box"] = [0.3, 0.3, 0.5, 0.5]
+        with self.assertRaisesRegex(ValueError, "full silhouette"):
+            self.direct()
 
     def test_aim_reads_the_visible_axis_once_and_preserves_motion(self):
         from scene_views import cameras

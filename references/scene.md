@@ -36,7 +36,7 @@ This is an original control at 24 fps. A lookout turns to a fixed indicator. A c
     "ball": {"shape": "sphere", "size": [1.0, 1.0, 1.0], "keys": {"1": [0, 0, 5, 0, 0, 0], "18": [0, 0, 5, 0, 0, 0], "27": [0, 0, 5, 0, 0, 132], "72": [0, 0, 5, 0, 0, 142]}}
   },
   "shots": [
-    {"frame": 1, "label": "Watch the eyes", "read": "Turn toward the signal.", "cast": {"Lookout": "face", "Visitor": "out", "ball": "out"}, "aim": {"target": "Lookout.head", "height": 1.91, "pitch": 2}},
+    {"frame": 1, "label": "Watch the eyes", "read": "Turn toward the signal.", "cast": {"Lookout": "face", "Visitor": "out", "ball": "out"}, "aim": {"height": "measure", "pitch": 2, "match": 0.06}},
     {"frame": 19, "label": "Signal insert", "read": "No actor. Show the indicator rotating.", "cast": {"Lookout": "out", "Visitor": "out", "ball": "detail"}, "aim": {"target": "ball", "height": 1.8, "pitch": 2}},
     {"frame": 27, "label": "Both actors", "read": "The lookout signals and the visitor lowers their head.", "cast": {"Lookout": "body", "Visitor": "body", "ball": "detail"}, "aim": {"target": ["Lookout", "Visitor", "ball"], "height": 8.2, "pitch": 7, "pan": 6}}
   ],
@@ -68,6 +68,29 @@ This is an original control at 24 fps. A lookout turns to a fixed indicator. A c
   ]
 }
 ```
+
+## Carry a shot from the story into the rig
+
+Start with the working copy in `out/source-review/direction.json` when available. Read the actual film and assign each person and prop a stable name. Give each shot a purpose. Set `cast` for every subject, including those who leave the frame. An inline `beat` can name the action and its exact drawing within the shot. Its `what` supplies a missing shot label, and the beat and shot can share a `read`. Keep separate entries in `beats` for any additional actions.
+
+```json
+{
+  "frame": 1,
+  "cast": {"Scout": "face", "Partner": "out", "token": "out"},
+  "beat": {"frame": 9, "who": "Scout", "what": "Look over the right shoulder", "read": "Lead the turn with the eyes."},
+  "aim": {"height": "measure", "pitch": 2, "match": 0.05}
+}
+```
+
+The shot above needs a visible head measurement. Mark a complete head with `head_box` or a full figure with `body_box` on a body shot. A visible neck and hip together or an object `box` can also set scale. A loose tracking crop, an inferred joint and an edge hidden by the image boundary are unreliable rulers. With `height` set to `"measure"`, the camera uses the uncropped axes and one vote per drawing for a single scale across the shot. Specify a numeric height or supply camera keys when there is no reliable span. Verify the crop at both ends and at the fastest turn.
+
+If you omit `aim.target`, the camera frames people marked `body`, `upper` or `face`. With none of those visible it can frame an object marked `detail`. Name a target explicitly for an inset, a partial entrance, a foreground obstruction or a shot combining a person with an important prop.
+
+## Stop and react
+
+An automatic `walk` rolls through the individual contacts, then flattens both feet over the next four drawings or the remaining time if shorter. Set `walk.settle` to a number of available drawings after arrival. Use zero for continuing heel and toe rolls. Hand-authored `stride.steps` retain their rolls unless you give `stride.settle` explicitly. At the held pose check weight, both bottom faces, leg overlap and sliding. A duck travels back through the hips so the torso can fold forward.
+
+On automatic refinement the solver may move a rigid arm inward by at most 0.11 studs during a free transition of a generated cue. Read the exact interval in the report. Compare the shoulder from the shot, profile and overhead, including the recovery. Hand-authored arm controls, cues with contact or traces and locked beats need direct review. Reject a buried sleeve, a change to the gesture or a loss of silhouette. Use `--refinement off` with the same scene and a new output directory for a control.
 
 ## Evidence and acting
 

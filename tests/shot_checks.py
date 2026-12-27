@@ -215,6 +215,67 @@ class ShotTests(unittest.TestCase):
         cv2.rectangle(frame, (83, 33), (267, 154), (200, 183, 195), 2)
         self.assertEqual(layout(frame)[0]["kind"], "inset")
 
+    def test_only_agreed_exact_story_ranges_supply_readings(self):
+        import story
+        from shot_review import direction, partition, story_ticks, recovery
+
+        path = self.root / "STORY.md"
+        path.write_text(
+            "# Animation\n\n## Story\n\n- F1–F4. The rider looks back at F3.\n- F5–12. The receiver raises their own left hand at F9.\n<!-- F2–2. Private comment -->\n"
+        )
+        cuts = [1, 5, 8]
+        shots = partition(12, cuts, [])
+        story_ticks(self.root, shots)
+        self.assertFalse(any("direction" in s for s in shots))
+        story.record(self.root, "Test acknowledgement with an unrelated F10.")
+        story_ticks(self.root, shots)
+        self.assertEqual([s["story_frames"] for s in shots], [[1, 3, 4], [5], [9, 12]])
+        starter = direction(shots, None)
+        self.assertEqual(starter["shots"][0]["read"], "The rider looks back at F3.")
+        self.assertNotIn("read", starter["shots"][1])
+        self.assertNotIn("read", starter["shots"][2])
+        self.assertEqual(starter["actors"], {})
+        self.assertEqual(starter["marks"], [])
+        self.assertEqual(starter["beats"], [])
+        dst = self.root / "failed"
+        dst.mkdir()
+        recovery(self.root, dst, cuts, 12)
+        self.assertEqual(json.loads((dst / "direction.json").read_text()), starter)
+        seed = {
+            "shots": [dict(frame=1, read="Latest framing.", keys={"1": [0, 3, 0, 0, 0, 0, 30, 0]})]
+        }
+        before = json.dumps(seed)
+        copied = direction(shots, seed)
+        self.assertEqual(json.dumps(seed), before)
+        self.assertEqual(copied["shots"][0], seed["shots"][0])
+        path.write_text(path.read_text().replace("rider", "passenger"))
+        shots = partition(12, cuts, [])
+        story_ticks(self.root, shots)
+        self.assertFalse(any("direction" in s for s in shots))
+
+    def test_weak_edge_of_short_insert_needs_two_stable_neighbours(self):
+        from source_index import insert_edges
+
+        # A cut back to a faster shot on the same background. Their separate
+        # rates matter more than the median of one window spanning both shots.
+        change = [0.0] + [4.0] * 8 + [35.0] + [2.5] * 7 + [17.0] + [6.8] * 30
+        palette = [0.0] + [0.07] * 8 + [0.43] + [0.05] * 7 + [0.26] + [0.1] * 30
+        self.assertEqual(insert_edges(change, palette, [10], 30), [18])
+        self.assertEqual(insert_edges(change, palette, [18], 30), [10])
+        self.assertEqual(insert_edges(change, palette, [10, 18], 30), [])
+        self.assertEqual(insert_edges(change, palette, [], 30), [])
+        # Neither a nearby flash, a moving background nor an equally abrupt
+        # change much later can claim a new shot by association.
+        for i, pixel, hue in [(16, 18.0, 0.29), (18, 13.0, 0.11), (19, 9.5, 0.34)]:
+            pix, colors = change.copy(), palette.copy()
+            pix[i], colors[i] = pixel, hue
+            self.assertEqual(insert_edges(pix, colors, [10], 30), [])
+        change[33] = 33.0
+        palette[33] = 0.29
+        self.assertEqual(insert_edges(change, palette, [10], 30), [18])
+        palette[17] = 0.12
+        self.assertEqual(insert_edges(change, palette, [10], 30), [])
+
     def test_local_media_and_preservation(self):
         root = self.root / "source"
         guide(root)

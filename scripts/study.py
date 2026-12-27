@@ -259,6 +259,10 @@ def index(folder, src):
         if palette[i] == max(palette[max(0, i - 2) : i + 3]) and palette[i] > palette[i - 1]:
             cuts.append(i + 1)
     cuts = sorted(set(cuts) | inserts)
+    from source_index import insert_edges
+
+    rescued = insert_edges(change, palette, cuts, fps)
+    cuts = sorted(set(cuts) | set(rescued))
     # Include both sides of abrupt motion near a stronger peak without creating spurious camera cuts.
     rapid = {i + 1 for i in range(1, count) if palette[i] > 0.4 and change[i] > 38} - set(cuts)
     out = folder / "out"
@@ -287,6 +291,7 @@ def index(folder, src):
         out / "changes.json",
         {
             "candidates": cuts,
+            "insert_edges": rescued,
             "rapid": sorted(rapid),
             "check_angles": angles,
             "palette": [round(x, 3) for x in palette],

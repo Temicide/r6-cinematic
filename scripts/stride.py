@@ -147,7 +147,7 @@ class Footsteps:
         from space import LEGS
         from timing import span, vector
 
-        fields(desc, "steps lift sweep recovery", "stride")
+        fields(desc, "steps lift sweep recovery settle", "stride")
         if loop:
             raise ValueError("For a repeating walk, use a stride with speed and stance")
         self.actor, self.n = actor, n
@@ -181,6 +181,13 @@ class Footsteps:
             if any(c <= b + 1 for (_, b, _), (c, _, _) in zip(steps, steps[1:])):
                 raise ValueError(f"Leave at least one free drawing between {part} supports")
 
+        # Only the end of an explicitly settled walk may stop following the
+        # pelvis. A rolling step still owns both swing endpoints and pivots.
+        self.landed = max(rows[-1][0] for rows in self.support.values())
+        self.settle = integer(desc.get("settle", 0), "stride.settle", 0, n - self.landed)
+        if self.settle:
+            self.pins.add(self.landed + self.settle)
+
     def origin(self, f):
         # Runtime controllers receive the measured root path once per tick.
         i = min(self.n, max(1, int(f)))
@@ -203,7 +210,10 @@ class Footsteps:
     def leg(self, f, p, hip):
         at, free = self.segment(f, p)
         if at is not None:
-            return rocker(at, at[1] - hip[1])
+            reach = at[1] - hip[1]
+            if self.settle and f > self.landed:
+                reach *= 1 - smooth((f - self.landed) / self.settle)
+            return rocker(at, reach)
         lo, hi, old, new = free
         u = (f - lo) / (hi - lo)
         if (p, lo) not in self.swings:

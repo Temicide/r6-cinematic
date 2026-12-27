@@ -364,3 +364,35 @@ def background_runs(items):
             roll=round(math.degrees(math.atan2(transform[1, 0], transform[0, 0])), 4),
         )
     return result
+
+
+def insert_edges(change, palette, cuts, fps):
+    """Check the weaker edge of a short insert against both adjacent motion rates."""
+    if not cuts:
+        return []
+    count = len(change)
+    # Only the original, stronger boundaries can support a second edge.
+    # Do not propagate a chain of guesses along a pan or a series of accents.
+    starts = np.asarray(sorted(cuts))
+    more = []
+    for i in range(4, count - 3):
+        if change[i] < 14 or palette[i] < 0.18:
+            continue
+        f = i + 1
+        k = int(np.searchsorted(starts, f))
+        neighbours = starts[max(0, k - 1) : k + 1]
+        if not 3 <= min(abs(f - neighbours)) <= max(4, round(0.75 * fps)):
+            continue
+        # Exclude the transition itself. The entering and exiting shots
+        # can have substantially different speeds on the same background.
+        before, after = change[i - 3 : i], change[i + 1 : i + 4]
+        if change[i] < 1.85 * max(max(before), max(after)):
+            continue
+        slope = (sum(before) + sum(after)) / 6
+        hue = (sum(palette[i - 3 : i]) + sum(palette[i + 1 : i + 4])) / 6
+        if change[i] < 2.8 * (0.75 + slope) or palette[i] < 2.1 * (0.02 + hue):
+            continue
+        if palette[i] <= max(max(palette[i - 2 : i]), max(palette[i + 1 : i + 3])):
+            continue
+        more.append(f)
+    return more
