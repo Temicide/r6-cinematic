@@ -484,6 +484,32 @@ class Take:
                 a.pins | (a.keys if style == "mixed" and not rows else set()),
                 role=role,
             )
+            # A held local pose follows the descending root. Check the
+            # complete descent: either foot can break the plane several
+            # drawings before landing. Never change an explicit exposure.
+            if style == "mixed" and a.flights:
+                from space import sole
+
+                z = self.origins[role]
+                for start, landing, _ in a.flights:
+                    for f in range(start, landing):
+                        if not step[f - 1] or z[f][2, 3] >= z[f - 1][2, 3]:
+                            continue
+                        if any(lo <= f <= hi for lo, hi, _ in rows):
+                            continue
+                        k = src[f - 1] - 1
+                        path = z[f] @ inverse(z[k])
+                        shoe = min(sole(path @ self.raw[role][k][p]) for p in LEGS)
+                        if shoe >= a.at[2] - 1.0e-4:
+                            continue
+                        # Limit a release to the unsafe interval. Continue an
+                        # automatic multi-frame hold from its new drawing.
+                        step[f - 1] = False
+                        src[f - 1] = f
+                        j = f
+                        while j < n and src[j] < f + 1:
+                            src[j] = f + 1
+                            j += 1
             self.sources[role], self.stepped[role], self.spans[role] = src, step, spans
         # Take the union of drawing starts for everyone linked on this tick.
         # Resolve the whole group at once, so A touching B touching C works in any order.

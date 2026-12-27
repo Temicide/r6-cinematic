@@ -369,6 +369,26 @@ def body_check(t, r, report):
                     False,
                 )
     for start, end, h in a.flights:
+        # A held pose follows the descending controller right up to
+        # the next drawing. At a release, sample the left-hand limit too.
+        for f in range(start, end):
+            phases = (0.25, 0.5, 0.75)
+            if t.stepped[r][f - 1]:
+                phases += (0.999999,)
+            depths = dict.fromkeys(LEGS, 0.0)
+            for u in phases:
+                pose = t.sample(f - 1 + u)[0][r]
+                for leg in LEGS:
+                    depths[leg] = max(depths[leg], ground - sole(pose[leg]))
+            for leg, depth in depths.items():
+                if depth > 0.028:
+                    report.add(
+                        "between floor",
+                        label(leg),
+                        f,
+                        "An airborne foot passes below the floor before the next drawing. Inspect the pose, controller and exposure.",
+                        depth > 0.075,
+                    )
         for f in (start, end):
             if min(floor_history[p][f - 1][0] for p in LEGS) > 0.05:
                 report.add(

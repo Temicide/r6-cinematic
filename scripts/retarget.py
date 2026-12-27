@@ -52,11 +52,26 @@ def angles(direction, sign, previous=None, flat=False):
     return min(candidates, key=lambda q: length(q - old))
 
 
+def in_picture(data, direction):
+    """The front or rear view provides no evidence of a depth rotation."""
+    return (
+        data.get("method") == "2d"
+        and abs(math.sin(math.radians(data.get("angle", (0, 0))[0]))) < 1.0e-6
+        and abs(direction[1]) < 1.0e-6
+    )
+
+
 def trunk(data):
     p = data["xyz"]
     spine = unit(p["neck"] - p["hip"])
     lean = math.degrees(math.atan2(spine[1], spine[2]))
     tilt = -math.degrees(math.asin(np.clip(spine[0], -1, 1)))
+    if in_picture(data, spine):
+        # At a lateral bend near 90°, a few pixels can alternate the
+        # sign of the vertical component. atan2(0, z) would repeatedly
+        # insert a half turn in depth. Continue the visible arc instead.
+        lean = 0.0
+        tilt = math.degrees(math.atan2(-spine[0], spine[2]))
     mat = spin(0, -lean) @ spin(1, -tilt)
     twist = 0.0
     if "right_shoulder" in p and "left_shoulder" in p:
@@ -133,9 +148,15 @@ def shape(data, previous, classic, stand):
     lean, tilt, twist, chest = trunk(data)
     if "lean" in previous:
         lean = close_angle(lean, previous["lean"])
+    p = data["xyz"]
+    if in_picture(data, unit(p["neck"] - p["hip"])):
+        if "plane" in previous:
+            tilt = close_angle(tilt, previous["plane"])
+        previous["plane"] = tilt
+    else:
+        previous.pop("plane", None)
     previous["lean"] = lean
     out = {"lean": lean, "tilt": tilt, "twist": twist}
-    p = data["xyz"]
     if "head" in p or "crown" in p:
         crown = p.get("crown", p.get("head"))
         if length(crown - p["neck"]) > length(p["neck"] - p["hip"]) * 0.08:
@@ -143,6 +164,9 @@ def shape(data, previous, classic, stand):
             # The neck-to-crown line gives tilt, not a look target or independent eyes.
             pitch = math.degrees(math.atan2(-ray[1], ray[2]))
             roll = -math.degrees(math.asin(np.clip(ray[0], -1, 1)))
+            if in_picture(data, ray):
+                pitch = 0.0
+                roll = close_angle(math.degrees(math.atan2(-ray[0], ray[2])), tilt)
             out["look"] = np.array(
                 [
                     twist,
@@ -340,6 +364,7 @@ def motion(observed, count, cuts, aspect, pins, support, classic, *, travel=Fals
         guided = group
         if plan and plan.get("motion_reader"):
             guided = plan["motion_reader"].assist(group, aspect, plan.get("holds", []))
+        previous.pop("plane", None)
         for f, data in guided.items():
             row = shape(data, previous, classic, stand)
             uv = data["uv"]["hip"]

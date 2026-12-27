@@ -609,6 +609,54 @@ class ReferenceTests(unittest.TestCase):
             self.assertNotIn("filtered", d)
             np.testing.assert_allclose(d["uv"]["right_wrist"], [0.715, 0.34])
 
+    def test_side_bend_can_cross_horizontal_and_complete_a_wheel(self):
+        from retarget import shape, trunk
+
+        def body(t, yaw, depth=0.0):
+            y = np.radians(t)
+            ray = np.array((np.sin(y), depth, np.cos(y)))
+            p = dict(hip=np.zeros(3), neck=ray, crown=1.5 * ray)
+            return dict(xyz=p, method="2d", angle=(yaw, 0), rigid=set())
+
+        for yaw in (0, 180):
+            for side in (-1, 1):
+                previous = {}
+                for theta in (
+                    0,
+                    45,
+                    84,
+                    89,
+                    91,
+                    89,
+                    92,
+                    87,
+                    93,
+                    116,
+                    167,
+                    180,
+                    196,
+                    258,
+                    299,
+                    340,
+                    360,
+                ):
+                    d = body(theta * side, yaw)
+                    q = shape(d, previous, False, False)
+                    self.assertAlmostEqual(q["lean"], 0)
+                    self.assertAlmostEqual(q["tilt"], -theta * side)
+                    np.testing.assert_allclose(q["look"], [0, 0, -theta * side], atol=1e-6)
+                    np.testing.assert_allclose(trunk(d)[3][:, 2], d["xyz"]["neck"], atol=1e-6)
+                # A measured depth axis and a side view preserve their pitch.
+                for method, y, depth in (("3d", 0, 0.25), ("2d", 90, 0.4), ("2d", 0, -0.3)):
+                    d = body(35, y, depth)
+                    d["method"] = method
+                    q = shape(d, previous, False, False)
+                    self.assertNotIn("plane", previous)
+                    self.assertAlmostEqual(
+                        q["lean"], np.degrees(np.arctan2(depth, np.cos(np.radians(35))))
+                    )
+                    self.assertLess(abs(q["tilt"]), 40)
+
     def test_profile_shoulders_do_not_force_a_full_turn(self):
         from retarget import trunk
 

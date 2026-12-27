@@ -107,3 +107,5 @@ The tool recreates the selected motion from editable inputs and checks its playb
 For another correction, start a fresh inspection of the retained take. Recheck earlier successes. Stop when the motion reads or a different source, framing, support or timing decision is needed. Preserve the best previous take if a later build or Studio check fails. Run the usual build, inspect the complete Blender playback and check the exported sequence in Studio at game scale. Record the story version, source and comparison digests, kept folder, unresolved frames, reason and actual checks. Resume from that record. Keep delivery approval separate.
 
 The lightweight `--movie` and nonvisual `--plan` comparison in [the direction guide](direction.md) remain useful for measurements and fallback. If real playback or a source exposure is unavailable, report the gap and keep the draft. Never describe a numerical pass as a completed visual review.
+
+See [the matched playback comparison](visual-results.md) for examples where a local edit helped and where the shot needed a new first solve.

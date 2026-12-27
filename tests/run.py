@@ -611,6 +611,99 @@ class Portable(unittest.TestCase):
         for f in np.arange(1, 11, 0.05):
             self.assertTrue(1 - 1.0e-6 <= c(f) <= 6.00001)
 
+    def test_continuous_airtime_respects_both_stationary_feet_and_landing(self):
+        from body import centre
+        from space import LEGS, sole
+
+        plan = simple(16)
+        del plan["beats"], plan["events"]
+        plan["actors"]["Lead"] = dict(
+            plants=[
+                {"part": leg, "at": [x, 0], "from": a, "to": b, "blend": 0}
+                for leg, x in (("right_leg", 0.57), ("left_leg", -0.57))
+                for a, b in [(1, 4), (13, 16)]
+            ],
+            flights=[{"from": 4, "to": 13, "height": 1.1}],
+            keys={
+                "1": {"hip": 1.88},
+                "4": {"hip": 1.77},
+                "5": {"right_leg": [18, 5], "left_leg": [-11, 2]},
+                "8": {"right_leg": [-40, 6], "left_leg": [21, 9]},
+                "12": {"right_leg": [8, 2], "left_leg": [12, 4]},
+                "13": {"right_leg": [1, 1], "left_leg": [-3, 0], "hip": 1.83},
+                "16": {"hip": 1.72},
+            },
+        )
+        role = "Lead"
+        smooth = Take(dict(plan, cadence="smooth"))
+        automatic = Take(dict(plan, cadence="mixed"))
+        pinned = Take(dict(plan, cadence="mixed", timing=[[12, 13, 1]]))
+        exposed = Take(dict(plan, cadence="ones"))
+        self.assertFalse(automatic.stepped[role][11])
+        self.assertEqual(
+            automatic.sources[role], [1, 1, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 13, 13, 16]
+        )
+        for i, source in enumerate(automatic.sources[role]):
+            before, after = automatic.poses[role][i], exposed.poses[role][source - 1]
+            for p in before:
+                np.testing.assert_allclose(before[p], after[p], atol=1e-8)
+        self.assertTrue(all(automatic.stepped[role][i] for i in range(4, 11)))
+        for t in (pinned, exposed):
+            self.assertTrue(t.stepped[role][11])
+            self.assertIn("between floor", issues(t))
+            self.assertGreater(judge(t)["errors"], 0)
+        for t in (automatic, smooth):
+            self.assertEqual(judge(t)["errors"], 0)
+            self.assertNotIn("between floor", issues(t))
+            for f in (1, 3.75, 4, 13, 13.5, 16):
+                p = t.sample(f - 1)[0][role]
+                for leg in LEGS:
+                    self.assertAlmostEqual(sole(p[leg]), 0, places=6)
+                    np.testing.assert_allclose(p[leg], t.poses[role][0][leg], atol=1.0e-7)
+            for f in np.arange(4.125, 13, 0.125):
+                p = t.sample(f - 1)[0][role]
+                self.assertGreater(min(sole(p[leg]) for leg in LEGS), 0.0)
+        for f in (4.25, 4.5, 4.75, 12.25, 12.5, 12.75):
+            u = (f - 4) / 9
+            base = centre(smooth.poses[role][3])
+            end = centre(smooth.poses[role][12])
+            expected = (1 - u) * base + u * end + [0, 0, 4 * u * (1 - u) * 1.1]
+            np.testing.assert_allclose(centre(smooth.sample(f - 1)[0][role]), expected, atol=1.0e-6)
+        # The next foot may be the penultimate drawing. A quarter-frame
+        # probe alone would miss this dip at F11 + 15/16.
+        earlier = copy.deepcopy(plan)
+        act = earlier["actors"][role]
+        act["flights"][0]["height"] = 0.62
+        keys = act["keys"]
+        keys["5"] = {"right_leg": [15, 0], "left_leg": [-15, 1]}
+        keys["10"] = {"right_leg_shift": [0, 0, 0]}
+        keys["11"] = {"right_leg_shift": [0, 0, -0.115]}
+        keys["12"]["right_leg_shift"] = [0, 0, 0]
+        exact = Take(dict(earlier, cadence="ones"))
+        corrected = Take(dict(earlier, cadence="mixed"))
+        self.assertFalse(corrected.stepped[role][10])
+        self.assertEqual(judge(corrected)["errors"], 0)
+
+        def lowest(t, u):
+            return min(sole(t.sample(10 + u)[0][role][p]) for p in LEGS)
+
+        self.assertGreater(lowest(exact, 0.75), 0.0)
+        self.assertLess(lowest(exact, 15 / 16), -0.005)
+        self.assertGreater(min(lowest(corrected, u / 16) for u in range(17)), 0.0)
+        for k in (10, 11):
+            for p in LEGS:
+                np.testing.assert_allclose(
+                    corrected.poses[role][k][p], exact.poses[role][k][p], atol=1.0e-8
+                )
+
+        # A held foot can be clear on the last quarter and clip immediately before a landing.
+        old = example("flip")
+        for f in ("33", "34", "35"):
+            for side in ("left_leg_shift", "right_leg_shift"):
+                old["actors"]["Jumper"]["keys"][f].pop(side, None)
+        self.assertIn("between floor", issues(Take(old)))
+        self.assertNotIn("between floor", issues(Take(example("flip"))))
+
     def test_flight_keeps_moving_through_holds(self):
         t = Take(example("flip"))
         r = "Jumper"

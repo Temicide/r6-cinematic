@@ -390,7 +390,15 @@ class Actor:
                 if key in d and not any(a < tick < b for a, b, _ in self.flights):
                     m[2, 3] += max(0.0, self.at[2] + d[key] - sole(m))
                 for target, a, b, held, fade in self.plants:
-                    if target != p or (w := weight(tick, a, b, fade)) <= 0:
+                    if target != p:
+                        continue
+                    # A zero-frame plant still has a continuous departure and
+                    # arrival during smooth flight. Without this, a free leg can
+                    # jump to the planted transform at the exact contact tick.
+                    width = fade
+                    if not fade and any(lo < tick < hi for lo, hi, _ in self.flights):
+                        width = 1
+                    if (w := weight(tick, a, b, width)) <= 0:
                         continue
                     locked = frame(cycle) @ held
                     if (p, a) in self.rolling:
